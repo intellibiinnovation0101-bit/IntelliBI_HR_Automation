@@ -1,0 +1,21 @@
+# =============================================================================
+#  IntelliBI HR Automation — Python dependencies   (Python 3.10+)
+#  pip install -r requirements.txt
+# =============================================================================
+# SQL Server (attendance database) — needs an ODBC driver; Windows always has "SQL Server",
+# "ODBC Driver 17 for SQL Server" is recommended.
+pyodbc>=5.0
+
+# Google Drive / Sheets (service-account auth)
+google-api-python-client>=2.100
+google-auth>=2.23
+google-auth-httplib2>=0.1.1
+
+# Centralized YAML configuration
+PyYAML>=6.0
+
+# Time-zone database for Windows
+tzdata>=2024.1; platform_system == "Windows"
+
+# tests
+pytest>=7.4

@@ -1,0 +1,15 @@
+# secrets & local state — never committed
+credentials/*
+!credentials/README.md
+!credentials/*.example.json
+cache/
+logs/
+temp/
+output/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.idea/
+.pytest_cache/
+*.lock
