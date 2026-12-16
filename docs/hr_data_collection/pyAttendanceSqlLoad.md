@@ -53,7 +53,7 @@ Columns are matched by header name: a column added to the SQL table later is add
 5. Review the suggestion and copy the tables you want into `config/attendance_sources.json`.
 6. Try it locally: `python hr_data_collection\pyAttendanceSqlLoad.py --dry-run` (CSVs in
    `output/exports/drive_preview/`, nothing sent to Google; its state is kept separately).
-7. Real first run (full load): `run_attendance_load.bat`.
+7. Real first run (full load): `"Run Attendance Load.bat"`.
 
 ## Usage
 
@@ -90,7 +90,7 @@ Exit code 0 when every table loaded, 1 when any failed (the other tables still r
 
 ## Scheduling (Windows Task Scheduler)
 
-Program `run_attendance_load.bat`, **Start in** = the project folder, daily after the attendance software has
+Program `"Run Attendance Load.bat"`, **Start in** = the project folder, daily after the attendance software has
 synced (for example 10:30 and 19:30). Same approach as Sales/Operations `run_all.bat`.
 
 ## Tests

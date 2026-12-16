@@ -13,3 +13,4 @@ __pycache__/
 .idea/
 .pytest_cache/
 *.lock
+config/config.local.yaml

@@ -18,7 +18,7 @@ python -m venv .venv
 pip install -r requirements.txt
 python hr_data_collection\pySqlDiscover.py          REM what is in the attendance database
 python hr_data_collection\pyAttendanceSqlLoad.py --dry-run
-run_attendance_load.bat                             REM real load into Google Drive
+"Run Attendance Load.bat"                             REM real load into Google Drive
 ```
 
 Setup, configuration and scheduling: [`docs/hr_data_collection/pyAttendanceSqlLoad.md`](docs/hr_data_collection/pyAttendanceSqlLoad.md).
@@ -36,7 +36,7 @@ IntelliBI_HR_Automation/
 ├── docs/                 one .md per script
 ├── tests/                pytest (offline)
 ├── cache/ logs/ output/ temp/   created automatically, git-ignored
-└── requirements.txt  run_attendance_load.bat
+└── requirements.txt  "Run Attendance Load.bat"
 ```
 
 Docs policy (same as Operations): each script has a matching `.md` in `docs/`; update it in the same change.

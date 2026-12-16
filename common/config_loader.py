@@ -17,6 +17,8 @@ from pathlib import Path
 import paths
 
 CONFIG_YAML = paths.CONFIG_DIR / "config.yaml"
+# machine-specific overrides written by the setup (database name, impersonation); git-ignored
+LOCAL_YAML = paths.CONFIG_DIR / "config.local.yaml"
 
 _KEY_TO_ENV = {
     "network.force_ipv4": "INTELLIBI_FORCE_IPV4",
@@ -32,17 +34,45 @@ def load() -> dict:
     if _cache is not None:
         return _cache
     data = {}
-    if CONFIG_YAML.exists():
+    for f in (CONFIG_YAML, LOCAL_YAML):
+        if not f.exists():
+            continue
         try:
             import yaml
-            with open(CONFIG_YAML, "r", encoding="utf-8") as fh:
-                data = yaml.safe_load(fh) or {}
+            with open(f, "r", encoding="utf-8") as fh:
+                part = yaml.safe_load(fh) or {}
+            if isinstance(part, dict):
+                data = _merge(data, part)
         except Exception as e:  # noqa: BLE001
             import sys
-            sys.stderr.write(f"[config_loader] could not read config.yaml: {e}\n")
-            data = {}
-    _cache = data if isinstance(data, dict) else {}
+            sys.stderr.write(f"[config_loader] could not read {f.name}: {e}\n")
+    _cache = data
     return _cache
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def save_local(dotted: str, value) -> None:
+    """Set one value in config/config.local.yaml (used by the setup)."""
+    import yaml
+    data = {}
+    if LOCAL_YAML.exists():
+        with open(LOCAL_YAML, encoding="utf-8") as fh:
+            data = yaml.safe_load(fh) or {}
+    node = data
+    parts = dotted.split(".")
+    for p in parts[:-1]:
+        node = node.setdefault(p, {})
+    node[parts[-1]] = value
+    with open(LOCAL_YAML, "w", encoding="utf-8") as fh:
+        yaml.safe_dump(data, fh, sort_keys=False)
+    global _cache
+    _cache = None
 
 
 def get(dotted: str, default=None):
