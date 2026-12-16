@@ -42,6 +42,7 @@ def save_sql_login() -> int:
 def sql_test() -> int:
     from sql_source import SqlSource
     cfg = dict(config_loader.get("sql_server", {}) or {})
+    cfg["database"] = ""        # test the login against the server only (master), never a guessed database
     src = SqlSource(cfg)
     try:
         src.connect()
@@ -56,6 +57,23 @@ def sql_test() -> int:
     (paths.CACHE_DIR / "sql_databases.json").write_text(json.dumps(dbs), encoding="utf-8")
     for i, d in enumerate(dbs, 1):
         print(f"  [{i}] {d}")
+    return OK
+
+
+def current_db() -> int:
+    """Prints the configured database when it exists on the server, else the one to pick automatically
+    (a single eTimeTrack / attendance database), else nothing."""
+    import re
+    dbs_file = paths.CACHE_DIR / "sql_databases.json"
+    dbs = json.loads(dbs_file.read_text(encoding="utf-8")) if dbs_file.exists() else []
+    cur = str(config_loader.get("sql_server.database", "") or "").strip()
+    if cur and cur in dbs:
+        print(cur)
+        return OK
+    hits = [d for d in dbs if re.search(r"etimetrack|attendance|biometric", d, re.I)]
+    if len(hits) == 1:
+        config_loader.save_local("sql_server.database", hits[0])
+        print(hits[0])
     return OK
 
 
@@ -159,7 +177,7 @@ def main(argv) -> int:
         return FAIL
     cmd, rest = argv[0], argv[1:]
     return {"save-sql-login": lambda: save_sql_login(), "sql-test": lambda: sql_test(),
-            "choose-db": lambda: choose_db(rest[0]), "find-key": lambda: find_key(),
+            "choose-db": lambda: choose_db(rest[0]), "current-db": lambda: current_db(), "find-key": lambda: find_key(),
             "google-check": lambda: google_check()}[cmd]()
 
 

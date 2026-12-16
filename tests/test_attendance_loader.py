@@ -250,3 +250,9 @@ def test_discovery_suggestion():
     assert s["target"] == "DeviceLogs" and s["partition_by_year"] == "LogDate"
     s = d.suggest("dbo.Departments", [{"name": "DepartmentId", "type": "int", "identity": True}], ["DepartmentId"], 12)
     assert s["mode"] == "snapshot"
+
+
+def test_old_drivers_get_no_application_intent():
+    for d in ("SQL Server", "SQL Server Native Client 10.0"):
+        assert "ApplicationIntent" not in build_connection_string({"auth": "windows"}, d)
+    assert "ApplicationIntent=ReadOnly" in build_connection_string({"auth": "windows"}, "ODBC Driver 17 for SQL Server")

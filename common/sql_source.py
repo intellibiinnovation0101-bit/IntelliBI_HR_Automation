@@ -126,7 +126,10 @@ def build_connection_string(cfg: dict, driver: str, username: str = "", password
         # Driver 18 encrypts by default; a local 2008 R2 has no trusted certificate.
         parts.append("Encrypt=no")
         parts.append("TrustServerCertificate=yes")
-    parts.append("ApplicationIntent=ReadOnly")
+    if driver.startswith("ODBC Driver") or driver == "SQL Server Native Client 11.0":
+        # only these drivers know the keyword; Native Client 10.0 / "SQL Server" reject it
+        # ("Invalid connection string attribute")
+        parts.append("ApplicationIntent=ReadOnly")
     return ";".join(parts) + ";"
 
 

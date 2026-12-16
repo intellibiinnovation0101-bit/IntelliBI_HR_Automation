@@ -68,7 +68,7 @@ Ok "SQL Server login saved locally (credentials\sql_server.json, never uploaded)
 
 # ---------------------------------------------------------------- 4. which database
 Step 4 "Attendance database"
-$current = & $vpy -c "import sys;sys.path.insert(0,'common');import _bootstrap,config_loader;print(config_loader.get('sql_server.database','') or '')"
+$current = (& $vpy scripts\setup_helper.py current-db | Out-String).Trim()
 if ($current) { Ok "already set: $current" }
 else {
     $dbs = @(Get-Content "$Root\cache\sql_databases.json" -Raw | ConvertFrom-Json)
