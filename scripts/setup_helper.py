@@ -167,6 +167,11 @@ def google_check() -> int:
             print(f"Google Drive OK when acting as the folder's Google account ({cand}); saved in config.local.yaml.")
             return OK
         print(f"Acting as {cand}: {r2.split(':')[0]}")
+    if reason.startswith("NO_CREATE"):
+        # the robot can see the folder but cannot own new files (a service account has no Drive storage)
+        print("CANNOT_CREATE: the service account can open the folder but Google does not let it create files there.")
+        print(f"Detail: {reason[:300]}")
+        return 2
     print("SHARE_NEEDED " + email)
     return FAIL
 

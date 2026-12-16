@@ -28,6 +28,10 @@ from typing import Dict, List, Optional
 FOLDER_MIME = "application/vnd.google-apps.folder"
 SHEET_MIME = "application/vnd.google-apps.spreadsheet"
 SCOPES = ["https://www.googleapis.com/auth/drive", "https://www.googleapis.com/auth/spreadsheets"]
+# Domain-wide delegation of the IntelliBI service account is authorised for the Drive scope ONLY (same as every
+# impersonating Operations report, see Ops snapshot/gio.py). Asking for any other scope makes the token request fail;
+# the Drive scope also authorises the Sheets API.
+IMPERSONATE_SCOPES = ["https://www.googleapis.com/auth/drive"]
 
 
 def col_letter(n: int) -> str:
@@ -64,7 +68,8 @@ class GoogleSink:
             from googleapiclient.discovery import build
             if not os.path.exists(service_account_file):
                 raise RuntimeError(f"Service-account key not found: {service_account_file}")
-            creds = service_account.Credentials.from_service_account_file(service_account_file, scopes=SCOPES)
+            creds = service_account.Credentials.from_service_account_file(
+                service_account_file, scopes=IMPERSONATE_SCOPES if impersonate else SCOPES)
             if impersonate:
                 creds = creds.with_subject(impersonate)
             drive = build("drive", "v3", credentials=creds, cache_discovery=False)

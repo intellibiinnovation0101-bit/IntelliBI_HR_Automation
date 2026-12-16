@@ -105,6 +105,7 @@ for ($round = 1; $round -le 3; $round++) {
     $out = & $vpy scripts\setup_helper.py google-check
     $out | ForEach-Object { Write-Host "      $_" }
     if ($LASTEXITCODE -eq 0) { break }
+    if ($LASTEXITCODE -eq 2) { Fail "Google Drive: the folder is shared, but files cannot be created there (details above)" }
     $email = (Get-Content "$Root\cache\service_account_email.txt" -Raw).Trim()
     Set-Clipboard -Value $email
     Write-Host ""
