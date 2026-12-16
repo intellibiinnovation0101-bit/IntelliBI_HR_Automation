@@ -39,6 +39,8 @@ from typing import Dict, List, Optional, Tuple
 from sql_source import to_cell
 
 LINEAGE = ["_Source Table", "_Row Hash", "_Loaded At"]
+MAX_CELL = 49_000
+BINARY_TYPES = {"image", "varbinary", "binary", "timestamp", "rowversion"}
 SHEETS_CELL_LIMIT = 10_000_000
 CELL_WARN = 8_000_000
 
@@ -56,6 +58,7 @@ class TableSpec:
     partition_by_year: str = ""
     overlap_days: float = 2
     columns: List[str] = field(default_factory=list)
+    exclude_columns: List[str] = field(default_factory=list)
     enabled: bool = True
 
     @staticmethod
@@ -75,6 +78,7 @@ class TableSpec:
                          partition_by_year=str(d.get("partition_by_year") or ""),
                          overlap_days=float(d.get("overlap_days", 2) or 0),
                          columns=[str(c) for c in (d.get("columns") or [])],
+                         exclude_columns=[str(c) for c in (d.get("exclude_columns") or [])],
                          enabled=bool(d.get("enabled", True)))
 
 
@@ -185,6 +189,21 @@ class AttendanceLoader:
         self._index: Dict[str, Dict[str, Tuple[int, str]]] = {}
         self._nrows: Dict[str, int] = {}
 
+    # ── which columns to read ───────────────────────────────────────────────
+    def _cols(self, spec: TableSpec, table: str):
+        """Explicit `columns`, else every column except `exclude_columns` and binary ones (photos,
+        fingerprints: image / varbinary / binary / timestamp never go to Google Sheets)."""
+        if spec.columns:
+            return spec.columns
+        catalog = getattr(self.src, "columns", None)
+        if not callable(catalog):
+            return None
+        cols = catalog(table)
+        drop = {c.lower() for c in spec.exclude_columns}
+        keep = [c["name"] for c in cols
+                if c["name"].lower() not in drop and c["type"] not in BINARY_TYPES]
+        return keep or None
+
     # ── targets ─────────────────────────────────────────────────────────────
     def _target(self, spec: TableSpec, part: str):
         key = f"{spec.target}|{part}"
@@ -215,7 +234,7 @@ class AttendanceLoader:
     def _cells(self, t, rec: Dict[str, str], data_cols: List[str], loaded_at: str) -> Tuple[List[str], str]:
         data = [rec.get(c, "") for c in data_cols]
         h = row_hash([rec.get("_Source Table", "")] + data)
-        full = dict(rec)
+        full = {k: (v if len(v) <= MAX_CELL else v[:MAX_CELL]) for k, v in rec.items()}   # Sheets: 50,000 chars/cell
         full["_Row Hash"] = h
         full["_Loaded At"] = loaded_at
         return [full.get(c, "") for c in t.header], h
@@ -274,7 +293,7 @@ class AttendanceLoader:
         results = []
         for tb in tables:
             res = TableResult(spec.target, tb, mode)
-            header, rows = self.src.stream(tb, spec.columns or None)
+            header, rows = self.src.stream(tb, self._cols(spec, tb))
             data_cols = list(header)
             wm_max = None
             wi = header.index(spec.watermark_column) if spec.watermark_column in header else -1
@@ -347,7 +366,7 @@ class AttendanceLoader:
         if st.get("watermark"):
             where_from, strict = wm_decode(st.get("wm_type", "str"), st["watermark"], spec.overlap_days)
             res.wm_from = st["watermark"]
-        header, rows = self.src.stream(tb, spec.columns or None, spec.watermark_column, where_from, strict)
+        header, rows = self.src.stream(tb, self._cols(spec, tb), spec.watermark_column, where_from, strict)
         data_cols = list(header)
         wi = header.index(spec.watermark_column) if spec.watermark_column in header else -1
         if wi < 0:

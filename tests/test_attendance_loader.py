@@ -256,3 +256,24 @@ def test_old_drivers_get_no_application_intent():
     for d in ("SQL Server", "SQL Server Native Client 10.0"):
         assert "ApplicationIntent" not in build_connection_string({"auth": "windows"}, d)
     assert "ApplicationIntent=ReadOnly" in build_connection_string({"auth": "windows"}, "ODBC Driver 17 for SQL Server")
+
+
+def test_binary_and_excluded_columns_are_never_read(tmp_path):
+    class Src(FakeSource):
+        def columns(self, table):
+            return [{"name": "Id", "type": "int"}, {"name": "Name", "type": "nvarchar"},
+                    {"name": "Photo", "type": "image"}, {"name": "LoginPassword", "type": "nvarchar"}]
+
+        def stream(self, table, columns=None, *a, **k):
+            self.asked = columns
+            hdr = ["Id", "Name", "Photo", "LoginPassword"]
+            idx = [hdr.index(c) for c in columns]
+            return list(columns), iter([[r[i] for i in idx] for r in [[1, "A", b"\x00", "secret"]]])
+
+    src = Src({})
+    sink = CsvSink(tmp_path / "d")
+    loader = AttendanceLoader(src, sink, LoadState(str(tmp_path / "s.json")), ["x"], LOG)
+    spec = TableSpec.from_dict({"source": "dbo.Employees", "mode": "snapshot", "exclude_columns": ["loginpassword"]})
+    assert loader.run([spec])[0].status == "OK"
+    assert src.asked == ["Id", "Name"]
+    assert "secret" not in (tmp_path / "d/x/Employees.csv").read_text()

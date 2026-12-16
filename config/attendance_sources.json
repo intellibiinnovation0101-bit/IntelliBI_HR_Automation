@@ -1,8 +1,132 @@
 {
   "_description": "Which SQL Server tables pyAttendanceSqlLoad copies to Google Drive. Run hr_data_collection/pySqlDiscover.py first: it writes output/exports/attendance_sources.suggested.json to start from. Fields: source = schema.table, or a wildcard such as dbo.DeviceLogs_* (all matches go to one target); target = spreadsheet name; mode = incremental (logs: full load the first time, then only new/changed rows since the watermark) or snapshot (small masters: rewritten every run); watermark_column = the date/time (or growing ID) column; key_columns = the columns that identify a row (used to update a changed row instead of adding it twice); partition_by_year = date column to split a big target into one spreadsheet per year; overlap_days = how far back each incremental run re-reads, to catch late-synced punches; enabled = false to skip.",
   "_example": [
-    {"source": "dbo.DeviceLogs_*", "target": "DeviceLogs", "mode": "incremental", "watermark_column": "LogDate", "key_columns": ["DeviceLogId"], "partition_by_year": "LogDate", "overlap_days": 2},
-    {"source": "dbo.Employees", "target": "Employees", "mode": "snapshot", "key_columns": ["EmployeeId"]}
+    {
+      "source": "dbo.DeviceLogs_*",
+      "target": "DeviceLogs",
+      "mode": "incremental",
+      "watermark_column": "LogDate",
+      "key_columns": [
+        "DeviceLogId"
+      ],
+      "partition_by_year": "LogDate",
+      "overlap_days": 2
+    },
+    {
+      "source": "dbo.Employees",
+      "target": "Employees",
+      "mode": "snapshot",
+      "key_columns": [
+        "EmployeeId"
+      ]
+    }
   ],
-  "tables": []
+  "tables": [
+    {
+      "source": "dbo.DeviceLogs_*",
+      "target": "DeviceLogs",
+      "mode": "incremental",
+      "watermark_column": "DownloadDate",
+      "key_columns": [
+        "UserId",
+        "LogDate"
+      ],
+      "overlap_days": 3,
+      "partition_by_year": "LogDate",
+      "exclude_columns": [
+        "EmployeeImage"
+      ]
+    },
+    {
+      "source": "dbo.AttendanceLogs",
+      "target": "AttendanceLogs",
+      "mode": "incremental",
+      "watermark_column": "AttendanceDate",
+      "key_columns": [
+        "AttendanceLogId"
+      ],
+      "overlap_days": 35
+    },
+    {
+      "source": "dbo.Employees",
+      "target": "Employees",
+      "mode": "snapshot",
+      "key_columns": [
+        "EmployeeId"
+      ],
+      "exclude_columns": [
+        "EmployeeDevicePassword",
+        "LoginName",
+        "LoginPassword",
+        "AadhaarNumber",
+        "PassportNumber",
+        "EmployeePhoto",
+        "BIOPhoto1",
+        "BIOPhotoPic"
+      ]
+    },
+    {
+      "source": "dbo.Departments",
+      "target": "Departments",
+      "mode": "snapshot"
+    },
+    {
+      "source": "dbo.EmployeeDepartments",
+      "target": "EmployeeDepartments",
+      "mode": "snapshot"
+    },
+    {
+      "source": "dbo.Companies",
+      "target": "Companies",
+      "mode": "snapshot",
+      "exclude_columns": [
+        "Logo"
+      ]
+    },
+    {
+      "source": "dbo.Categories",
+      "target": "Categories",
+      "mode": "snapshot"
+    },
+    {
+      "source": "dbo.Shifts",
+      "target": "Shifts",
+      "mode": "snapshot"
+    },
+    {
+      "source": "dbo.Holidays",
+      "target": "Holidays",
+      "mode": "snapshot"
+    },
+    {
+      "source": "dbo.LeaveTypes",
+      "target": "LeaveTypes",
+      "mode": "snapshot"
+    },
+    {
+      "source": "dbo.Devices",
+      "target": "Devices",
+      "mode": "snapshot",
+      "exclude_columns": [
+        "CommKey",
+        "DeviceActivationCode"
+      ]
+    },
+    {
+      "source": "dbo.DeviceUsers",
+      "target": "DeviceUsers",
+      "mode": "snapshot"
+    },
+    {
+      "source": "dbo.AttendanceStates",
+      "target": "AttendanceStates",
+      "mode": "snapshot"
+    },
+    {
+      "source": "dbo.VerificationMode",
+      "target": "VerificationMode",
+      "mode": "snapshot"
+    }
+  ],
+  "_chosen": "16-Dec-2026 from the etimetracklite1 discovery (eTimeTrackLite). Left out on purpose: EmployeesBio (fingerprint templates), Users / Permissions / MailDetails (software logins and mail settings), canteen, audit and settings tables. Binary columns (photos) are never copied. Employees leaves out device / login passwords, Aadhaar and passport numbers."
 }
