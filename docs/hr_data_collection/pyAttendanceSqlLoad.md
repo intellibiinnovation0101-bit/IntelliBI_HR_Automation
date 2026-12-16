@@ -90,8 +90,10 @@ Exit code 0 when every table loaded, 1 when any failed (the other tables still r
 
 ## Scheduling (Windows Task Scheduler)
 
-Program `"Run Attendance Load.bat"`, **Start in** = the project folder, daily after the attendance software has
-synced (for example 10:30 and 19:30). Same approach as Sales/Operations `run_all.bat`.
+Double-click `Schedule Daily Attendance Load.bat` once. It registers the task **IntelliBI HR - Attendance Load**
+(`scripts/setup_schedule.ps1`): every day at 22:00, `Run Attendance Load.bat --mode auto` (pulls the latest code,
+then loads incrementally). If the PC is off or asleep at 22:00 the task runs when it is back on; it runs while the
+user is signed in to Windows (a locked screen is fine). Other time: `setup_schedule.ps1 -At 21:30`.
 
 ## Tests
 
@@ -102,4 +104,4 @@ Google Sheets calls against a fake Drive/Sheets, the entry script in dry-run. No
 
 | Date | Change |
 |---|---|
-| 16-Dec-2026 | First version: discovery, full + incremental load, Drive folder layout, run log. |
+| 16-Dec-2026 | First version: discovery, full + incremental load, Drive folder layout, run log. First full load: 7,419 rows from 32 tables, counts match SQL Server. Daily 22:00 schedule. |
