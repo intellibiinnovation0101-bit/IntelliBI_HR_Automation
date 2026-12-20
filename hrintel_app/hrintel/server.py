@@ -1,0 +1,328 @@
+"""
+The HRIntel web server: login, the snapshot of one person, and the actions. All rules live in service.py / access.py.
+
+Every change is one transaction under one lock: the action, its audit entry and the recalculation are saved together
+or not at all.
+"""
+from __future__ import annotations
+
+import logging
+import sqlite3
+import threading
+from pathlib import Path
+
+from fastapi import Body, FastAPI, Request
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import func, insert, select, update
+
+from . import clock, demo, employee_import, importer, notify, seed, service, snapshot
+from .access import Ctx, Forbidden, Refuse
+from .attendance import get_setting, process, put_setting
+from .schema import app_user, employee, open_engine
+from .security import SESSION_HOURS, Keys, Throttle, code_hash, hash_password, password_problem, verify_password
+
+WEB = Path(__file__).resolve().parents[1] / "web"
+LOCAL = {"localhost", "127.0.0.1", "::1", "testclient"}
+MAX_BODY = 7_500_000
+log = logging.getLogger("hrintel")
+
+
+class SignIn(Exception):
+    pass
+
+
+class App:
+    """Engine, keys and lock of one running server."""
+
+    def __init__(self, cfg: dict, root: Path):
+        self.cfg, self.root, self.demo = cfg, root, bool(cfg.get("demo"))
+        if self.demo:
+            demo.freeze()
+            folder = root / "temp" / "hrintel_demo"
+            folder.mkdir(parents=True, exist_ok=True)
+            for f in folder.glob("demo.db*"):
+                f.unlink()
+            url, keys = f"sqlite:///{(folder / 'demo.db').as_posix()}", folder
+        else:
+            (root / "data").mkdir(exist_ok=True)
+            url, keys = cfg.get("database_url") or f"sqlite:///{(root / 'data' / 'hrintel.db').as_posix()}", root / "credentials"
+        self.engine, self.keys = open_engine(url), Keys(keys)
+        self.cookie = "hrintel_demo" if self.demo else "hrintel"
+        self.lock, self.logins, self.stop = threading.RLock(), Throttle(), threading.Event()
+        with self.engine.begin() as c:
+            demo.build(c, self.keys, cfg) if self.demo else seed.run(c)
+
+    def caller(self, c, request: Request) -> Ctx:
+        t = self.keys.read_token(request.cookies.get(self.cookie, ""))
+        u = c.execute(select(app_user).where(app_user.c.emp_id == t[0])).mappings().first() if t else None
+        if not u or not u["active"] or t[1] < u["valid_from"]:
+            raise SignIn()
+        e = c.execute(select(employee).where(employee.c.id == u["emp_id"])).mappings().one()
+        return Ctx(c, dict(e), u["roles"].split(","), self.keys, self.cfg)
+
+    def sign_in(self, request: Request, body: dict, emp_id: str) -> JSONResponse:
+        r = JSONResponse(body)
+        r.set_cookie(self.cookie, self.keys.token(emp_id), max_age=SESSION_HOURS * 3600, httponly=True, samesite="strict",
+                     secure=request.url.scheme == "https")
+        return r
+
+    # ── background work ─────────────────────────────────────────────────────
+    def daily(self) -> None:
+        """Once per day: leave credit, day records, next year's holiday draft and the backup."""
+        today = clock.today()
+        with self.lock, self.engine.begin() as c:
+            last = get_setting(c, "daily_done")
+            if last == today:
+                return
+            seed.add_year(c, int(today[:4]) + 1)
+            service.accrue(c)
+            process(c, None, clock.add_days(last or today, -1))
+            put_setting(c, "daily_done", today)
+        self.backup(today)
+
+    def backup(self, day: str) -> None:
+        src = self.engine.url.database
+        if self.engine.url.get_backend_name() != "sqlite" or not src or src == ":memory:":
+            return
+        folder = self.root / "output" / "backups"
+        folder.mkdir(parents=True, exist_ok=True)
+        a, b = sqlite3.connect(src), sqlite3.connect(folder / f"hrintel-{day}.db")
+        try:
+            a.backup(b)
+        finally:
+            a.close()
+            b.close()
+        for old in sorted(folder.glob("hrintel-*.db"))[:-max(1, int(self.cfg.get("backup_keep", 14)))]:
+            old.unlink()
+
+    def refresh(self) -> dict:
+        out = importer.refresh(self.engine, self.cfg, self.lock)
+        with self.lock, self.engine.begin() as c:
+            notify.scan(c, self.cfg)
+        return out
+
+    def work(self) -> None:
+        while not self.stop.is_set():
+            for step in (self.daily, self.refresh, lambda: notify.send(self.engine, self.cfg, self.lock, self.root / "credentials" / "hr_mail.json")):
+                try:
+                    step()
+                except Exception:  # noqa: BLE001 — one failed step is logged and tried again; it never stops the server
+                    log.exception("Background step failed")
+            self.stop.wait(max(1, int(self.cfg.get("refresh_minutes", 15))) * 60)
+
+
+def create(cfg: dict, root: Path, worker: bool = True) -> FastAPI:
+    h = App(cfg, Path(root))
+    app = FastAPI(title="HRIntel", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.h = h
+
+    def local(request: Request) -> bool:
+        """On this computer, under its own name (a web page elsewhere cannot point a browser here)."""
+        return bool(request.client) and request.client.host in LOCAL and (request.url.hostname or "") in LOCAL | {"testserver"}
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        if request.method == "POST":
+            # browsers cannot add this header from another site, so a foreign page cannot trigger an action
+            if request.headers.get("x-hrintel") != "1":
+                return JSONResponse({"error": "This request did not come from HRIntel."}, 403)
+            if not request.headers.get("content-length", "").isdigit() or int(request.headers["content-length"]) > MAX_BODY:
+                return JSONResponse({"error": "The file is too large."}, 413)
+        if h.demo and not local(request):
+            return JSONResponse({"error": "Sample-data mode opens only on this computer."}, 403)
+        r = await call_next(request)
+        r.headers.update({"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+                          "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                                                     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+                          "Cache-Control": "no-store" if request.url.path.startswith("/api") else "no-cache"})
+        return r
+
+    @app.exception_handler(Refuse)
+    async def _refuse(_r, e):
+        return JSONResponse({"error": str(e), "field": e.field}, 400)
+
+    @app.exception_handler(Forbidden)
+    async def _forbid(_r, e):
+        return JSONResponse({"error": str(e)}, 403)
+
+    @app.exception_handler(SignIn)
+    async def _sign(_r, _e):
+        return JSONResponse({"error": "Sign in to continue."}, 401)
+
+    @app.exception_handler(Exception)
+    async def _error(r, e):
+        log.error("Error in %s", r.url.path, exc_info=e)
+        return JSONResponse({"error": "Something went wrong. Nothing was saved. The details are in the HRIntel log."}, 500)
+
+    @app.get("/healthz")
+    def health():
+        return {"app": "HRIntel", "demo": h.demo}
+
+    # ── sign in ─────────────────────────────────────────────────────────────
+    @app.get("/api/start")
+    def start(request: Request):
+        with h.engine.connect() as c:
+            users = c.execute(select(func.count()).select_from(app_user)).scalar()
+            try:
+                who = h.caller(c, request).id
+            except SignIn:
+                who = ""
+        return {"demo": h.demo, "signedIn": bool(who), "firstRun": not users, "local": local(request),
+                "personas": [[k, v[0]] for k, v in demo.PERSONAS.items()] if h.demo else []}
+
+    @app.post("/api/first-run")
+    def first_run(request: Request, d: dict = Body(...)):
+        """The first login: only while there is none, and only from the server computer itself."""
+        if h.demo or not local(request):
+            raise Forbidden("The first login is created on the computer where HRIntel runs.")
+        email = service.txt(d, "email", "the login e-mail", 1).lower()
+        if "@" not in email:
+            raise Refuse("Enter a valid e-mail address.", "email")
+        f, m = password_problem(str(d.get("new") or ""), str(d.get("confirm") or ""), email)
+        if m:
+            raise Refuse(m, f)
+        role = d.get("role") if d.get("role") in ("Director", "HR Head") else ""
+        with h.lock, h.engine.begin() as c:
+            if c.execute(select(app_user.c.emp_id)).first():
+                raise Forbidden("A login already exists. Ask a Super Admin for yours.")
+            v = dict(name=service.txt(d, "name", "your name", 1), dept=service.txt(d, "dept", "the department", 1),
+                     desig=service.txt(d, "desig", "the designation", 1), doj=service.date(d, "doj", "the joining date"))
+            c.execute(insert(employee).values(id="IBI-0001", email=email, type="Full-Time", status="Active", created_at=clock.stamp(), **v))
+            c.execute(insert(app_user).values(emp_id="IBI-0001", email=email, hash=hash_password(d["new"]), active=True, valid_from=0,
+                                              roles=",".join(r for r in (role, "Super Admin") if r)))
+            x = Ctx(c, dict(c.execute(select(employee)).mappings().one()), ["Super Admin"], h.keys, h.cfg)
+            service.history(x, x.id, v["doj"], "Joined", f"Joined as {v['desig']} in {v['dept']}")
+            service.ledger_add(c, x.id, max(clock.today()[:7] + "-01", v["doj"]), "Opening", 0, "Opening balance", f"OPEN:{x.id}")
+            service.audit(x, "Created login", f"User {email}", now="First login")
+        return h.sign_in(request, {"ok": True}, "IBI-0001")
+
+    @app.post("/api/login")
+    def login(request: Request, d: dict = Body(...)):
+        email, ip = str(d.get("email") or "").strip().lower(), request.client.host if request.client else ""
+        wait = max(h.logins.wait("u:" + email), h.logins.wait("i:" + ip))
+        if wait:
+            return JSONResponse({"error": f"Too many failed attempts. Try again in {wait // 60 + 1} minute(s)."}, 429)
+        with h.engine.connect() as c:
+            u = c.execute(select(app_user).where(app_user.c.email == email)).mappings().first()
+        if not verify_password(str(d.get("password") or ""), u["hash"] if u else "") or not u["active"]:
+            h.logins.failed("u:" + email)
+            h.logins.failed("i:" + ip)
+            return JSONResponse({"error": "The e-mail or the password is not correct."}, 400)
+        h.logins.reset("u:" + email)
+        with h.lock, h.engine.begin() as c:
+            c.execute(update(app_user).where(app_user.c.emp_id == u["emp_id"]).values(last_login=clock.stamp()))
+        return h.sign_in(request, {"ok": True}, u["emp_id"])
+
+    @app.post("/api/logout")
+    def logout():
+        r = JSONResponse({"ok": True})
+        r.delete_cookie(h.cookie)
+        return r
+
+    def _store(c, u, d) -> None:
+        f, m = password_problem(str(d.get("new") or ""), str(d.get("confirm") or ""), u["email"])
+        if m:
+            raise Refuse(m, f)
+        e = dict(c.execute(select(employee).where(employee.c.id == u["emp_id"])).mappings().one())
+        import time
+        c.execute(update(app_user).where(app_user.c.emp_id == u["emp_id"]).values(hash=hash_password(d["new"]), setup_hash="", setup_exp=0,
+                                                                                  valid_from=int(time.time())))
+        service.audit(Ctx(c, e, [], h.keys, h.cfg), "Set password", f"User {u['email']}", emp=e["id"])
+
+    @app.post("/api/set-password")
+    def set_password(request: Request, d: dict = Body(...)):
+        """With the one-time link from a Super Admin."""
+        with h.lock, h.engine.begin() as c:
+            code = str(d.get("code") or "")
+            u = c.execute(select(app_user).where(app_user.c.setup_hash == code_hash(code), app_user.c.active.is_(True))).mappings().first() if code else None
+            if not u or u["setup_exp"] < clock.now().timestamp():
+                raise Refuse("This link has expired or was already used. Ask a Super Admin for a new one.")
+            _store(c, u, d)
+        return h.sign_in(request, {"ok": True}, u["emp_id"])
+
+    @app.post("/api/change-password")
+    def change_password(request: Request, d: dict = Body(...)):
+        with h.lock, h.engine.begin() as c:
+            x = h.caller(c, request)
+            if h.demo:
+                raise Refuse("There are no passwords in sample-data mode.")
+            u, key = c.execute(select(app_user).where(app_user.c.emp_id == x.id)).mappings().one(), "p:" + x.id
+            if h.logins.wait(key):
+                raise Refuse("Too many failed attempts. Try again later.", "old")
+            if not verify_password(str(d.get("old") or ""), u["hash"]):
+                h.logins.failed(key)
+                raise Refuse("The current password is not correct.", "old")
+            _store(c, u, d)
+        return h.sign_in(request, {"ok": True, "message": "Password changed. Other devices are signed out."}, x.id)
+
+    @app.post("/api/demo/as")
+    def demo_as(request: Request, d: dict = Body(...)):
+        if not h.demo or d.get("role") not in demo.PERSONAS:
+            raise Forbidden("Not available.")
+        return h.sign_in(request, {"ok": True}, demo.PERSONAS[d["role"]][1])
+
+    # ── reading ─────────────────────────────────────────────────────────────
+    @app.get("/api/snap")
+    def snap(request: Request):
+        with h.engine.connect() as c:
+            return snapshot.build(h.caller(c, request))
+
+    @app.get("/api/att")
+    def att(request: Request, month: str):
+        service.date({"m": month + "-01"}, "m", "the month")
+        with h.engine.connect() as c:
+            return service.month(h.caller(c, request), month)
+
+    @app.get("/api/ledger")
+    def ledger(request: Request, id: str):  # noqa: A002
+        with h.engine.connect() as c:
+            return service.ledger(h.caller(c, request), id)
+
+    @app.get("/api/masked")
+    def masked(request: Request, id: str):  # noqa: A002
+        with h.engine.connect() as c:
+            return service.masked(h.caller(c, request), id)
+
+    @app.get("/api/employee-template")
+    def template(request: Request):
+        with h.engine.connect() as c:
+            h.caller(c, request).need("empEdit")
+        return Response(employee_import.template(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": 'attachment; filename="HRIntel Employee Import.xlsx"'})
+
+    # ── actions ─────────────────────────────────────────────────────────────
+    def _answer(request, res) -> dict:
+        data = res if isinstance(res, dict) else {"message": res}
+        with h.engine.connect() as c:
+            return {"message": data.get("message", ""), "data": data, "snap": snapshot.build(h.caller(c, request))}
+
+    @app.post("/api/do/{action}")
+    def do(action: str, request: Request, d: dict = Body(...)):
+        if action == "att.refresh":
+            with h.engine.connect() as c:
+                h.caller(c, request).need("refresh")
+            if h.demo:
+                return _answer(request, "This is sample data. There is no device to read from.")
+            try:
+                r = h.refresh()
+            except Exception as e:  # noqa: BLE001
+                log.exception("Attendance refresh failed")
+                raise Refuse(f"The attendance data could not be read: {e}") from e
+            return _answer(request, "No attendance source is set yet. See Integration Status." if r.get("off") else
+                           f"Attendance is up to date. {r['inserted']} new punch(es).")
+        if action == "emp.import":
+            with h.lock, h.engine.connect() as c, c.begin() as tr:
+                res = employee_import.run(h.caller(c, request), d, tr)
+            return _answer(request, res)
+        fn = service.ACTIONS.get(action)
+        if not fn:
+            raise Forbidden("Unknown action.")
+        with h.lock, h.engine.begin() as c:
+            res = fn(h.caller(c, request), d)
+        return _answer(request, res)
+
+    app.mount("/", StaticFiles(directory=WEB, html=True, check_dir=False), name="web")
+    if worker and not h.demo:
+        threading.Thread(target=h.work, name="hrintel-worker", daemon=True).start()
+    return app

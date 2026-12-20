@@ -1,0 +1,479 @@
+"""HRIntel: calculations, services, access and the server. Offline; every database is a temporary file."""
+import base64
+import datetime as dt
+import sys
+from pathlib import Path
+
+import pytest
+from sqlalchemy import delete, func, select, text, update
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "common"), str(ROOT / "hrintel_app")]
+from fastapi.testclient import TestClient  # noqa: E402
+
+from hrintel import clock, importer, notify, seed, service  # noqa: E402
+from hrintel.access import Ctx, Forbidden, Refuse  # noqa: E402
+from hrintel.attendance import process, unmapped  # noqa: E402
+from hrintel.engine import Shift, assess, collapse, compute_day  # noqa: E402
+from hrintel.rules import Rules  # noqa: E402
+from hrintel.schema import (app_user, attendance_day, audit_log, employee, employee_salary, employee_sensitive,  # noqa: E402
+                            holiday, holiday_cal, leave_app, notification, open_engine, raw_punch, regularization)
+from hrintel.security import Keys, hash_password  # noqa: E402
+from hrintel.server import create  # noqa: E402
+
+V = dict(grace=10, hoursPerDay=9, halfDayBelow=270, tolMin=15, tolPerWeek=1, fine=100, esc=5, payDays=30, hoursPerWeek=54)
+GEN, MON = Shift(), "2026-12-07"
+
+
+@pytest.fixture(autouse=True)
+def _clock():
+    clock.set_now(dt.datetime(2026, 12, 16, 12, 0))            # a Wednesday
+    yield
+    clock.set_now(None)
+
+
+# ── calculations ────────────────────────────────────────────────────────────
+def day(*p, d=MON, **k):
+    return compute_day(d, p, GEN, V, **k)
+
+
+def test_same_punch_counts_once():
+    assert collapse([600, 602, 605, 611, 1140]) == [600, 611, 1140]
+
+
+@pytest.mark.parametrize("punches,status,short", [
+    ((600, 1140), "Present", 0), ((610, 1150), "Present", 0), ((611, 1151), "Late", 0), ((600, 1130), "Early Departure", 10),
+    ((600, 800), "Half Day", 340), ((600,), "Missing Punch-Out", 0), ((1140,), "Missing Punch-In", 0), ((), "Absent", 0)])
+def test_day_status(punches, status, short):
+    r = day(*punches)
+    assert (r["st"], r["short"]) == (status, short)
+
+
+def test_unfinished_day_is_not_judged():
+    assert day(complete=False)["st"] == "Awaiting Data"
+    r = day(600, 780, complete=False)                          # out for lunch
+    assert (r["st"], r["early"], r["short"]) == ("Present", 0, 0)
+
+
+def test_leave_holiday_and_weekly_off():
+    assert day(leave=dict(id="L", half=False))["credit"] == 540
+    half = day(600, 870, leave=dict(id="L", half=True))
+    assert (half["st"], half["short"], half["late"], half["credit"]) == ("Half Day", 0, 0, 540)
+    assert day(holiday="X")["st"] == "Holiday"
+    assert day(d="2026-12-13")["st"] == "Weekly Off"
+
+
+def test_regularization_keeps_the_original():
+    r = day(600, reg=dict(id="RG-1", req_in=None, req_out=1140))
+    assert (r["st"], r["orig_st"], r["orig_out"], r["out_m"]) == ("Present", "Missing Punch-Out", None, 1140)
+
+
+def short(d, n):
+    return dict(d=d, short=n, in_m=600, out_m=1140 - n, st="Early Departure")
+
+
+def test_weekly_tolerance_fine_and_hours():
+    a = assess([short("2026-12-07", 15), short("2026-12-08", 5), short("2026-12-09", 16), short("2026-12-14", 10)], "2026-12", lambda d: V, 100)
+    assert [r["kind"] for r in a["rows"]] == ["Waived", "Fine", "Hourly", "Waived"]
+    assert (a["fine"], a["hrs"], a["hrAmt"], a["escalate"]) == (100, 1, 100, False)
+
+
+def test_tolerance_of_a_week_across_two_months():
+    a = assess([short("2026-11-30", 5), short("2026-12-01", 5)], "2026-12", lambda d: V)
+    assert [r["kind"] for r in a["rows"]] == ["Fine"] and a["count"] == 1
+
+
+# ── services ────────────────────────────────────────────────────────────────
+class World:
+    def __init__(self, tmp):
+        self.engine, self.keys = open_engine(f"sqlite:///{(tmp / 't.db').as_posix()}"), Keys(tmp / "keys")
+        with self.engine.begin() as c:
+            seed.run(c)
+            rows = [("IBI-0001", "Dir", "", "Director", "1"), ("IBI-0002", "Hr", "IBI-0001", "HR Head", "2"), ("IBI-0003", "Mgr", "IBI-0001", "", "3"),
+                    ("IBI-0004", "Emp", "IBI-0003", "", "4"), ("IBI-0005", "Other", "IBI-0001", "", "5"), ("IBI-0006", "Root", "IBI-0001", "Super Admin", "6"),
+                    ("IBI-0007", "Fin", "IBI-0001", "Finance Head", "7")]
+            for i, n, m, r, bio in rows:
+                c.execute(employee.insert().values(id=i, name=n, dept="Ops", desig="X", mgr=m, doj="2025-01-01", type="Full-Time", status="Active", bio=bio,
+                                                   email=f"{n.lower()}@x.in", phone="SECRET-PHONE"))
+                c.execute(app_user.insert().values(emp_id=i, email=f"{n.lower()}@x.in", roles=r, active=True, valid_from=0, hash=""))
+                c.execute(employee_salary.insert().values(emp_id=i, eff="2025-01-01", ctc=270 * 12 * 100, reason="Joining salary"))
+                service.ledger_add(c, i, "2026-11-01", "Opening", 2, "Opening balance", "OPEN:" + i)
+            service.accrue(c)
+
+    def x(self, c, n):
+        e = dict(c.execute(select(employee).where(employee.c.id == f"IBI-{n:04d}")).mappings().one())
+        roles = c.execute(select(app_user.c.roles).where(app_user.c.emp_id == e["id"])).scalar() or ""
+        return Ctx(c, e, roles.split(","), self.keys, {})
+
+    def do(self, n, action, **d):
+        with self.engine.begin() as c:
+            return service.ACTIONS[action](self.x(c, n), d)
+
+    def get(self, *q):
+        with self.engine.connect() as c:
+            return [dict(r) for r in c.execute(*q).mappings()]
+
+    def punches(self, rows, covered="2026-12-16 11:00:00"):
+        with self.engine.begin() as c:
+            return importer.store(c, [{"UserId": u, "LogDate": t, "DeviceLogId": i} for i, (u, t) in enumerate(rows)], "Test", covered)
+
+    def bal(self, i="IBI-0004"):
+        with self.engine.connect() as c:
+            return service.balances(c, [i])[i]
+
+    def st(self, d, i="IBI-0004"):
+        r = self.get(select(attendance_day).where(attendance_day.c.emp_id == i, attendance_day.c.d == d))
+        return r[0]["st"] if r else None
+
+
+@pytest.fixture
+def w(tmp_path):
+    return World(tmp_path)
+
+
+WEEK = [("4", f"2026-12-{d:02d} {t}") for d in (7, 8, 9, 10, 11, 12) for t in ("10:00:00", "19:05:00")]
+
+
+def test_import_is_idempotent_and_lists_unknown_devices(w):
+    rows = WEEK + [("99", "2026-12-07 10:00:00"), ("4", "not a date"), ("", "2026-12-07 10:00:00")]
+    assert w.punches(rows) == dict(read=15, inserted=13, skipped=2)
+    assert w.punches(rows)["inserted"] == 0
+    assert w.st("2026-12-07") == "Present" and w.st("2026-12-14") == "Absent" and w.st("2026-12-16") == "Awaiting Data"
+    with w.engine.connect() as c:
+        assert [u["bio"] for u in unmapped(c)] == ["99"]
+
+
+def test_linking_a_device_user_calculates_the_past(w):
+    with w.engine.begin() as c:
+        c.execute(update(employee).where(employee.c.id == "IBI-0004").values(bio=None))
+    w.punches(WEEK)
+    assert w.st("2026-12-07") is None
+    w.do(2, "bio.map", bio="4", emp="IBI-0004")
+    assert w.st("2026-12-07") == "Present"
+    with pytest.raises(Refuse):
+        w.do(2, "bio.map", bio="4", emp="IBI-0005")
+
+
+def test_raw_punches_and_audit_cannot_be_changed(w):
+    w.punches(WEEK)
+    w.do(4, "policy.ack")
+    for t in (raw_punch, audit_log):
+        with pytest.raises(Exception, match="cannot be changed"), w.engine.begin() as c:
+            c.execute(delete(t))
+
+
+def test_accrual_once_per_month(w):
+    assert w.bal()["avail"] == 5                                # 2 opening + November + December
+    with w.engine.begin() as c:
+        assert service.accrue(c) == 0
+
+
+def test_leave_from_application_to_cancellation(w):
+    w.punches(WEEK)
+    w.do(4, "leave.apply", type="EL", d1="2026-12-18", d2="2026-12-21", reason="Family")
+    a = w.get(select(leave_app))[0]
+    assert (a["days"], a["approver"], w.bal()["pending"]) == (3, "IBI-0003", 3)        # Friday to Monday without the Sunday
+    for who in (4, 5, 7):                                       # not the applicant, a colleague or finance
+        with pytest.raises(Forbidden):
+            w.do(who, "leave.decide", id=a["id"], ok=True)
+    w.do(3, "leave.decide", id=a["id"], ok=True)
+    assert w.bal()["avail"] == 2
+    with pytest.raises(Refuse):
+        w.do(3, "leave.decide", id=a["id"], ok=True)
+    with pytest.raises(Refuse, match="overlap"):
+        w.do(4, "leave.apply", type="LWP", d1="2026-12-21", d2="2026-12-22", reason="Family")
+    w.do(4, "leave.cancel", id=a["id"], reason="Plan changed")
+    w.do(3, "leave.decide", id=a["id"], ok=True)
+    assert w.bal()["avail"] == 5 and w.get(select(leave_app))[0]["status"] == "Cancelled"
+
+
+@pytest.mark.parametrize("d,field", [
+    (dict(type="EL", d1="2026-12-21", d2="2026-12-28", reason="Family"), "type"), (dict(type="CL", d1="2026-12-21", d2="2026-12-21", reason="Family"), "type"),
+    (dict(type="EL", d1="2026-12-20", d2="2026-12-20", reason="Family"), "d2"), (dict(type="EL", d1="2026-12-22", d2="2026-12-21", reason="Family"), "d2"),
+    (dict(type="EL", d1="2026-12-21", d2="2026-12-22", half=True, reason="Family"), "d2"), (dict(type="EL", d1="2026-13-21", d2="2026-12-22", reason="Family"), "d1"),
+    (dict(type="EL", d1="2026-12-21", d2="2026-12-21", reason=""), "reason")])
+def test_leave_is_refused(w, d, field):
+    with pytest.raises(Refuse) as e:
+        w.do(4, "leave.apply", **d)
+    assert e.value.field == field
+
+
+def test_approved_past_leave_updates_attendance(w):
+    w.punches(WEEK)
+    assert w.st("2026-12-14") == "Absent"
+    w.do(4, "leave.apply", type="EL", d1="2026-12-14", d2="2026-12-14", reason="Fever")
+    w.do(2, "leave.decide", id="LV-0001", ok=True)              # the HR Head may decide any request
+    assert w.st("2026-12-14") == "On Leave"
+
+
+def test_regularization(w):
+    w.punches(WEEK + [("4", "2026-12-14 10:00:00")])
+    assert w.st("2026-12-14") == "Missing Punch-Out"
+    d = dict(d="2026-12-14", kind="Missing Punch-Out", req_out="19:10", reason="Device did not read")
+    with pytest.raises(Refuse):
+        w.do(4, "reg.create", **dict(d, req_out="09:00"))
+    w.do(4, "reg.create", **d)
+    with pytest.raises(Refuse, match="pending"):
+        w.do(4, "reg.create", **d)
+    with pytest.raises(Forbidden):
+        w.do(4, "reg.decide", id="RG-0001", ok=True)
+    w.do(3, "reg.decide", id="RG-0001", ok=True)
+    r = w.get(select(attendance_day).where(attendance_day.c.emp_id == "IBI-0004", attendance_day.c.d == "2026-12-14"))[0]
+    assert (r["st"], r["orig_st"], r["out_m"], r["orig_out"]) == ("Present", "Missing Punch-Out", 1150, None)
+    with w.engine.begin() as c:
+        process(c)                                              # a later recalculation keeps the decision
+    assert w.st("2026-12-14") == "Present"
+
+
+def test_delegate_and_escalate(w):
+    w.do(4, "leave.apply", type="EL", d1="2026-12-21", d2="2026-12-21", reason="Family")
+    with pytest.raises(Refuse):
+        w.do(3, "task.delegate", id="LV-0001", to="IBI-0005")   # not an approver
+    w.do(3, "task.escalate", id="LV-0001", reason="Away")
+    assert w.get(select(leave_app))[0]["approver"] == "IBI-0001"
+    with pytest.raises(Forbidden):
+        w.do(3, "leave.decide", id="LV-0001", ok=True)
+
+
+def test_rule_change_needs_another_person_and_keeps_the_past(w):
+    w.punches([("4", f"2026-12-{d:02d} {t}") for d in (7, 14) for t in ("10:12:00", "19:20:00")])
+    assert w.st("2026-12-07") == "Late"
+    with pytest.raises(Forbidden):
+        w.do(4, "rule.propose", id="R-ATT-001", num=20, eff="2026-12-14", reason="Traffic")
+    with pytest.raises(Forbidden):
+        w.do(7, "rule.propose", id="R-ATT-001", num=20, eff="2026-12-14", reason="Traffic")        # finance: payroll rules only
+    w.do(2, "rule.propose", id="R-ATT-001", num=20, eff="2026-12-14", reason="Traffic")
+    assert w.st("2026-12-14") == "Late"
+    with w.engine.connect() as c:
+        v = [r for r in Rules(c).by_key["grace"]]
+    assert len(v) == 1                                          # a proposal has no effect
+    from hrintel.schema import rule_version
+    vid = w.get(select(rule_version).where(rule_version.c.status == "Pending Approval"))[0]["id"]
+    with pytest.raises(Forbidden):
+        w.do(2, "rule.decide", version=vid, ok=True)
+    w.do(1, "rule.decide", version=vid, ok=True)
+    assert (w.st("2026-12-07"), w.st("2026-12-14")) == ("Late", "Present")
+
+
+def test_simulation_changes_nothing_and_hides_amounts(w):
+    w.punches([("4", f"2026-11-{d:02d} {t}") for d in (9, 10) for t in ("10:12:00", "19:00:00")], "2026-12-16 11:00:00")
+    before = w.get(select(attendance_day))
+    r = w.do(2, "rule.simulate", id="R-ATT-001", num=20, m="2026-11")
+    assert (r["a"]["late"], r["b"]["late"]) == (2, 0) and r["a"]["amt"] is not None
+    assert w.get(select(attendance_day)) == before
+    with pytest.raises(Forbidden):
+        w.do(4, "rule.simulate", id="R-ATT-001", num=20)
+    with pytest.raises(Refuse):
+        w.do(2, "rule.simulate", id="R-ATT-001", num="nan")
+
+
+def test_shift_for_one_person(w):
+    w.do(2, "shift.propose", code="EARLY", name="Early", start="08:00", end="17:00", off=[6], eff="2026-12-01", reason="Support desk")
+    with pytest.raises(Refuse):
+        w.do(2, "shift.allocate", level="Employee", target="IBI-0004", code="EARLY", eff="2026-12-17")
+    from hrintel.schema import shift
+    w.do(1, "shift.decide", id=w.get(select(shift).where(shift.c.code == "EARLY"))[0]["id"], ok=True)
+    w.do(2, "shift.allocate", level="Employee", target="IBI-0004", code="EARLY", eff="2026-12-16")
+    w.punches([("4", "2026-12-15 08:00:00"), ("4", "2026-12-15 19:00:00"), ("4", "2026-12-16 10:00:00"), ("5", "2026-12-16 10:00:00")])
+    assert w.st("2026-12-15") == "Present" and w.st("2026-12-16") == "Late" and w.st("2026-12-16", "IBI-0005") == "Present"
+
+
+def test_holiday_calendar_steps(w):
+    with pytest.raises(Refuse, match="no date"):
+        w.do(2, "hol.step", year=2026, step="submit")
+    for h in w.get(select(holiday).where(holiday.c.year == 2026, holiday.c.d == "")):
+        w.do(2, "hol.remove", year=2026, id=h["id"])
+    w.do(2, "hol.save", year=2026, name="Test Day", d="2026-12-14")
+    w.punches(WEEK)
+    w.do(2, "hol.step", year=2026, step="submit")
+    with pytest.raises(Forbidden):
+        w.do(2, "hol.step", year=2026, step="approve")
+    w.do(1, "hol.step", year=2026, step="approve")
+    assert w.st("2026-12-14") == "Absent"
+    w.do(2, "hol.step", year=2026, step="publish")
+    assert w.st("2026-12-14") == "Holiday"
+    with pytest.raises(Refuse):
+        w.do(2, "hol.save", year=2026, name="Late", d="2026-12-15")
+
+
+def test_employee_checks(w):
+    ok = dict(name="New", dept="Ops", desig="Y", doj="2026-12-01", mgr="IBI-0003")
+    for bad, f in ((dict(bio="4"), "bio"), (dict(email="emp@x.in"), "email"), (dict(name="Emp"), "name"), (dict(status="Relieved"), "lwd")):
+        with pytest.raises(Refuse) as e:
+            w.do(2, "emp.save", **dict(ok, **bad))
+        assert e.value.field == f
+    r = w.do(2, "emp.save", **dict(ok, ctc="360000", opening="1"))
+    e = w.get(select(employee).where(employee.c.id == r["id"]))[0]
+    assert e["status"] == "Probation" and w.bal(r["id"])["avail"] == 2.5
+    with pytest.raises(Refuse, match="own team"):
+        w.do(2, "emp.save", id="IBI-0003", mgr=r["id"])
+    w.do(2, "emp.save", id=r["id"], phone="98765")
+    assert not [a for a in w.get(select(audit_log)) if "98765" in a["now"] + a["was"] or "360000" in a["now"]]
+    w.do(2, "emp.save", id="IBI-0004", status="Relieved", lwd="2026-12-15")
+    assert not w.get(select(app_user).where(app_user.c.emp_id == "IBI-0004"))[0]["active"]
+    with pytest.raises(Forbidden):
+        w.do(3, "emp.save", **ok)
+
+
+def test_sensitive_fields(w):
+    w.do(2, "emp.sensitive", id="IBI-0004", pan="ABCDE1234F")
+    assert "ABCDE" not in w.get(select(employee_sensitive))[0]["pan"]
+    assert w.do(7, "emp.reveal", id="IBI-0004", field="pan", reason="Payroll")["value"] == "ABCDE1234F"
+    for who in (3, 6):
+        with pytest.raises(Forbidden):
+            w.do(who, "emp.reveal", id="IBI-0004", field="pan", reason="Curious")
+    with pytest.raises(Refuse):
+        w.do(7, "emp.reveal", id="IBI-0004", field="pan", reason="")
+    assert "Payroll" in w.get(select(audit_log).order_by(audit_log.c.id.desc()))[0]["now"]
+
+
+def test_last_super_admin_stays(w):
+    with pytest.raises(Refuse):
+        w.do(6, "user.save", id="IBI-0006", email="root@x.in", roles=[], active=True)
+    with pytest.raises(Forbidden):
+        w.do(2, "user.save", id="IBI-0004", email="emp@x.in", roles=["Director"], active=True)
+
+
+def test_notices_once_and_never_for_the_past(w):
+    with w.engine.begin() as c:
+        notify.scan(c, {})                                      # switched on today
+    w.punches([("4", "2026-12-14 11:00:00"), ("4", "2026-12-14 19:00:00"), ("4", "2026-12-16 11:00:00"), ("4", "2026-12-16 13:00:00")])
+    with w.engine.begin() as c:
+        assert notify.scan(c, {}) == 0                          # the 14th is history, today is not finished
+    clock.set_now(dt.datetime(2026, 12, 16, 22, 0))
+    w.punches([("4", "2026-12-16 19:00:00")], "2026-12-16 22:00:00")
+    with w.engine.begin() as c:
+        assert notify.scan(c, {}) > 0 and notify.scan(c, {}) == 0
+    n = [x for x in w.get(select(notification)) if x["emp_id"] == "IBI-0004"]
+    assert {x["event"] for x in n} == {"Late Arrival", "Insufficient Working Hours"} and {x["status"] for x in n} == {"Recorded"}
+
+
+# ── server ──────────────────────────────────────────────────────────────────
+H = {"x-hrintel": "1"}
+
+
+@pytest.fixture
+def srv(tmp_path, w):
+    (tmp_path / "data").mkdir()
+    w.engine.dispose()
+    app = create({"database_url": f"sqlite:///{(tmp_path / 't.db').as_posix()}", "attendance_source": "none"}, tmp_path, worker=False)
+    with app.state.h.engine.begin() as c:
+        c.execute(update(app_user).values(hash=hash_password("Passw0rd")))
+
+    def client(who=""):
+        c = TestClient(app, headers=H, raise_server_exceptions=False)
+        if who:
+            assert c.post("/api/login", json=dict(email=who + "@x.in", password="Passw0rd")).status_code == 200
+        return c
+    client.app = app
+    return client
+
+
+def test_login_is_required_and_throttled(srv):
+    c = srv()
+    assert c.get("/api/snap").status_code == 401 and c.post("/api/do/leave.apply", json={}).status_code == 401
+    assert {c.post("/api/login", json=dict(email=e, password="x")).json()["error"] for e in ("emp@x.in", "nobody@x.in")} == {"The e-mail or the password is not correct."}
+    for _ in range(8):
+        c.post("/api/login", json=dict(email="emp@x.in", password="x"))
+    assert c.post("/api/login", json=dict(email="emp@x.in", password="Passw0rd")).status_code == 429
+
+
+def test_foreign_page_cannot_post(srv):
+    c = srv("emp")
+    assert TestClient(srv.app, cookies=c.cookies).post("/api/do/policy.ack", json={}).status_code == 403
+
+
+def test_snapshot_holds_only_what_the_person_may_see(srv):
+    emp = srv("emp").get("/api/snap")
+    s = emp.json()
+    assert s["scope"] == ["IBI-0004"] and "audit" not in s and "users" not in s and not s["rules"]
+    others = [e for e in s["emp"] if e["id"] != "IBI-0004"]
+    assert others and all(set(e) == {"id", "name", "dept", "desig", "mgr", "status"} for e in others)
+    m = srv("mgr").get("/api/snap").json()
+    e = next(x for x in m["emp"] if x["id"] == "IBI-0004")
+    assert sorted(m["scope"]) == ["IBI-0003", "IBI-0004"] and "ctc" not in e and "dob" not in e
+    root = srv("root").get("/api/snap").json()
+    assert root["scope"] == ["IBI-0006"] and len(root["users"]) == 7
+    hr = srv("hr").get("/api/snap").json()
+    assert len(hr["scope"]) == 7 and next(x for x in hr["emp"] if x["id"] == "IBI-0004")["ctc"]
+    assert srv("emp").get("/api/ledger?id=IBI-0005").status_code == 403 and srv("mgr").get("/api/masked?id=IBI-0004").status_code == 403
+
+
+def test_action_returns_the_new_snapshot_and_errors_save_nothing(srv):
+    c = srv("emp")
+    r = c.post("/api/do/leave.apply", json=dict(type="EL", d1="2026-12-21", d2="2026-12-21", reason="Family"))
+    assert r.status_code == 200 and r.json()["snap"]["leaves"][0]["id"] == "LV-0001"
+    r = c.post("/api/do/leave.apply", json=dict(type="EL", d1="2026-12-21", d2="2026-12-21", reason="Family"))
+    assert r.status_code == 400 and r.json()["field"] == "d1"
+    assert c.post("/api/do/nothing", json={}).status_code == 403
+
+
+def test_one_time_link_and_old_sessions(srv):
+    old, root = srv("emp"), srv("root")
+    import time
+    time.sleep(1.1)
+    d = root.post("/api/do/user.save", json=dict(id="IBI-0004", email="emp@x.in", roles=[], active=True, reset=True)).json()["data"]
+    c = srv()
+    assert c.post("/api/set-password", json=dict(code=d["code"], new="short", confirm="short")).json()["field"] == "new"
+    assert c.post("/api/set-password", json=dict(code=d["code"], new="NewPass99", confirm="NewPass99")).status_code == 200
+    assert c.get("/api/snap").status_code == 200 and old.get("/api/snap").status_code == 401
+    assert c.post("/api/set-password", json=dict(code=d["code"], new="NewPass99", confirm="NewPass99")).status_code == 400
+    root.post("/api/do/user.save", json=dict(id="IBI-0004", email="emp@x.in", roles=[], active=False))
+    assert c.get("/api/snap").status_code == 401
+
+
+def test_first_run_only_once(tmp_path):
+    app = create({}, tmp_path, worker=False)
+    c = TestClient(app, headers=H)
+    assert c.get("/api/start").json()["firstRun"]
+    d = dict(name="Owner", dept="Management", desig="Director", doj="2020-01-01", role="Director", email="o@x.in", new="Passw0rd", confirm="Passw0rd")
+    assert c.post("/api/first-run", json=d).status_code == 200
+    assert c.get("/api/snap").json()["letters"] == "DES"
+    assert TestClient(app, headers=H).post("/api/first-run", json=d).status_code == 403
+    app.state.h.daily()
+    assert list((tmp_path / "output" / "backups").glob("hrintel-*.db"))
+    app.state.h.engine.dispose()
+
+
+def test_excel_import_all_or_nothing(srv):
+    from openpyxl import load_workbook
+    import io
+    c = srv("hr")
+    wb = load_workbook(io.BytesIO(c.get("/api/employee-template").content))
+    ws = wb.worksheets[0]
+    head = {x.value: i for i, x in enumerate(ws[1], 1)}
+
+    def put(r, **v):
+        for k, z in v.items():
+            ws.cell(r, head[k.replace("_", " ")], z)
+
+    def post(commit=False):
+        b = io.BytesIO()
+        wb.save(b)
+        return c.post("/api/do/emp.import", json=dict(file="a.xlsx", data=base64.b64encode(b.getvalue()).decode(), commit=commit)).json()["data"]
+    put(2, Employee_Name="Asha", Department="Sales", Designation="Counsellor", Joining_Date=dt.datetime(2026, 1, 5), Reporting_Manager="Bala", Biometric_ID=21, PAN="ABCDE1234F", Annual_CTC=300000)
+    put(3, Employee_Name="Bala", Department="Sales", Designation="Manager", Joining_Date="05-01-2025", Biometric_ID="4")
+    d = post(True)
+    assert not d["saved"] and [e["row"] for e in d["errors"]] == [2, 3] and "already mapped" in d["errors"][1]["error"]
+    put(3, Biometric_ID="22")
+    d = post()
+    assert not d["saved"] and not d["errors"] and len(d["rows"]) == 2
+    assert len(c.get("/api/snap").json()["emp"]) == 7
+    assert post(True)["saved"]
+    e = {x["name"]: x for x in c.get("/api/snap").json()["emp"]}
+    assert e["Asha"]["mgr"] == e["Bala"]["id"] and e["Asha"]["ctc"] == 300000 and e["Bala"]["doj"] == "2025-01-05"
+    assert srv("mgr").post("/api/do/emp.import", json={}).status_code == 403
+
+
+def test_sample_mode_is_separate(tmp_path):
+    app = create({"demo": True}, tmp_path, worker=False)
+    c = TestClient(app, headers=H)
+    for r in "DHFMES":
+        assert c.post("/api/demo/as", json={"role": r}).status_code == 200
+        assert c.get("/api/snap").json()["cfg"]["demo"] is True
+    assert not (tmp_path / "data").exists()
+    assert TestClient(app, headers=dict(H, host="evil.example")).get("/api/start").status_code == 403
+    with app.state.h.engine.connect() as c:
+        assert c.execute(select(func.count()).select_from(regularization)).scalar() and c.execute(select(holiday_cal)).first()
+        assert c.execute(text("select count(*) from employee")).scalar() == 20
+    app.state.h.engine.dispose()

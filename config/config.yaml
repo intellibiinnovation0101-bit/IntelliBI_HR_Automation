@@ -45,3 +45,18 @@ sql_server:
 
 attendance:
   sources_file: attendance_sources.json # in config/
+
+# --- HRIntel web application (hrintel_app/) -----------------------------------
+hrintel:
+  host: 127.0.0.1                       # 0.0.0.0 on the office server, so other PCs can open it
+  port: 8620                            # beside SalesIntel 8600 and OperationsIntel 8610
+  database_url: ""                      # "" = SQLite file data/hrintel.db; or any SQLAlchemy URL
+  attendance_source: none               # none | drive (the loader's Google Sheets) | csv (the loader's --dry-run folder)
+  refresh_minutes: 15                   # how often new punches are read; only new rows are stored
+  backup_keep: 14                       # nightly database copies kept in output/backups
+  # log  = notices are only recorded in HRIntel, nothing is sent (the safe default)
+  # test = every notice goes to test_mailbox      live = notices go to the employees
+  email_mode: log
+  test_mailbox: ""
+  smtp_host: smtp.gmail.com
+  smtp_port: 587                        # login in credentials/hr_mail.json {"username": "...", "password": "..."}

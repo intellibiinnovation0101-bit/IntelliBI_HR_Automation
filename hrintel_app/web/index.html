@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HRIntel</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="topbar"><div class="in">
+  <div class="brand"><span class="co">IntelliBI</span><span class="bsep"></span><span class="bnm"><b>HR</b><i>Intel</i></span></div>
+  <span id="tag"></span>
+  <span class="sp"></span>
+  <span id="vas"></span>
+  <button class="bell" id="bell" data-go="tasks" aria-label="My Tasks" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0112 0v5l2 2H4zM10 20a2 2 0 004 0"/></svg><span id="bellc"></span></button>
+  <button class="who" id="who" data-act="userMenu" hidden></button>
+</div></header>
+<div class="layout" id="layout"><nav class="sidenav" id="nav" aria-label="Main menu" hidden></nav><main class="wrap" id="main" tabindex="-1"><div class="skel" style="width:40%"></div><div class="skel" style="width:60%"></div></main></div>
+<div id="ov"></div><div id="toast" role="status" aria-live="polite"></div>
+<noscript>HRIntel needs JavaScript.</noscript>
+<script src="ui.js"></script><script src="screens-core.js"></script><script src="screens-admin.js"></script><script src="start.js"></script>
+</body>
+</html>

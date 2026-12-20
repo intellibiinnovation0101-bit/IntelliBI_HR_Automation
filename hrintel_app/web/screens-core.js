@@ -1,0 +1,348 @@
+/* HRIntel — Dashboard, My Workspace, My Tasks, Employees, Attendance, Leave. The server calculates; these screens only show. */
+'use strict';
+const ST_CODE = { 'Present':'P','Late':'L','Early Departure':'ED','Half Day':'HD','Absent':'A','On Leave':'LV','Weekly Off':'WO','Holiday':'H','Missing Punch-In':'MP','Missing Punch-Out':'MP','Awaiting Data':'AD' };
+const LEGEND = [['P','Present'],['L','Late Arrival'],['ED','Early Departure'],['HD','Half Day'],['A','Absent'],['LV','On Leave'],['WO','Weekly Off'],['H','Holiday'],['MP','Missing Punch'],['AD','Awaiting Data']];
+const legend = () => '<div class="lg">' + LEGEND.map(l => `<span><i class="s-${l[0]}"></i>${l[1]}</span>`).join('') + '</div>';
+const mLabel = ym => MON[+ym.slice(5)-1] + ' ' + ym.slice(0,4);
+const thisMonth = () => TODAY.slice(0,7);
+const mSeg = cur => D.months.length < 2 ? '' : D.months.length === 2 ? `<span class="seg">${D.months.slice().reverse().map(m => `<button class="${m===cur?'on':''}" data-go="${S.route}" data-p="${J(Object.assign({}, S.p, { m }))}">${mLabel(m)}</button>`).join('')}</span>`
+  : `<select data-ch="pickMonth" id="mSel" aria-label="Month" style="width:150px">${D.months.map(m => opt(m, mLabel(m), cur)).join('')}</select>`;
+A.pickMonth = m => go(S.route, Object.assign({}, S.p, { m }));
+const noPunches = () => `<div class="card empty"><b>No Attendance Data Yet</b>Nobody is marked absent until the attendance source is connected.${is('DS') ? '<br><br>'+lnk('Open Integration Status','adm-integ') : ''}</div>`;
+const worked = r => r.in!=null || r.out!=null;
+const statusOf = r => r.status==='Pending' ? 1 : /Approved|Cancel/.test(r.status) ? 3 : 2;
+
+/* ================= My Tasks ================= */
+const niceT = t => String(t).replace(/\d{4}-\d\d-\d\d/g, fmtD);
+const taskList = () => D.tasks;
+const tStatus = t => t.done ? 'Completed' : t.due < TODAY ? 'Overdue' : t.due === TODAY ? 'Due Today' : 'Upcoming';
+function tasksPage(kind){ return p => {
+  const all = taskList().filter(t => t.kind===kind), open = all.filter(t => !t.done), st = p.st || 'Pending';
+  const n = s => all.filter(t => tStatus(t)===s).length, rows = st==='Pending' ? open : all.filter(t => tStatus(t)===st);
+  const c = (l,v,cl) => ({ l, v, c:cl, on:st===l, go:S.route, p:{ st:l } });
+  return kpis([c('Pending',open.length,'blu'),c('Due Today',n('Due Today'),'amb'),c('Overdue',n('Overdue'),'red'),c('Upcoming',n('Upcoming'),'teal'),c('Completed',n('Completed'),'grn')]) +
+   tbl('tasks', [ {k:'type',t:'Task Type',f:r=>`<b>${esc(r.type)}</b>`,v:r=>r.type}, {k:'title',t:'Record',f:r=>esc(niceT(r.title)),v:r=>r.title}, {k:'on',t:'Raised On',f:r=>fmtD(r.on),v:r=>r.on,nw:1}, {k:'due',t:'Due Date',f:r=>fmtD(r.due),v:r=>r.due,nw:1},
+     {k:'st',t:'Status',f:r=>pill(tStatus(r)),v:r=>tStatus(r)}, {k:'a',t:'Actions',f:r=>r.done?'—':`<span class="nw">${btn('Open','taskOpen',r.id,'s')}${r.move?` ${btn('Delegate','taskDelegate',r.id,'s sec')} ${btn('Escalate','taskEscalate',r.id,'s sec')}`:''}</span>`,v:()=>''} ],
+     rows, { filters:['type'], row:r=>({act:'taskOpen',arg:r.id}), empty:'No Tasks In This View', emptySub:'New requests appear here automatically when they are assigned to you.' });
+}; }
+V['tasks'] = { t:'Pending Actions', d:'Work items assigned to you. Open a task to go straight to the record.', r:tasksPage('action') };
+V['tasks-appr'] = { t:'Pending Approvals', d:'Requests waiting for your decision. Open a request to approve or reject it, or pass it to another approver.', r:tasksPage('approval') };
+Object.assign(A, {
+  taskOpen(id){ const t = taskList().find(t => t.id===id); if(t) go(t.go, Object.assign({}, t.p)); },
+  taskDelegate(id){ const t = taskList().find(t => t.id===id), who = D.emp.filter(e => isActive(e) && e.id!==D.me && (reports(e.id).length || /HR Head|Director/.test(e.desig)));
+    ov('Delegate Task', `<div class="note">${esc(t.type)} · ${esc(niceT(t.title))}</div><div class="fg">${field('f_to','Delegate To', `<select id="f_to">${who.map(e => opt(e.id, e.name+' · '+e.desig)).join('')}</select>`, {req:1, full:1})}</div>`, btn('Delegate Task','taskDelegateOk',id)); },
+  taskDelegateOk(id){ send('task.delegate', Object.assign(form(), { id })); },
+  taskEscalate(id){ ask('Escalate Task', 'The task moves to the next approval level.', 'Escalate Task', reason => send('task.escalate', { id, reason }), {reason:1}); }
+});
+
+/* ================= Dashboard ================= */
+const dayRecs = d => scope().map(e => attOf(e.id, d)).filter(Boolean);
+const ATTV = { present:['Present', r=>worked(r)&&!OFFDAY.includes(r.st)], absent:['Absent', r=>r.st==='Absent'], late:['Late Arrivals', r=>r.late>0], early:['Early Departures', r=>r.early>0], half:['Half Days', r=>r.st==='Half Day'],
+  leave:['On Leave', r=>r.st==='On Leave'], wo:['Weekly Off', r=>r.st==='Weekly Off'], missin:['Missing Punch-In', r=>r.st==='Missing Punch-In'], missout:['Missing Punch-Out', r=>r.st==='Missing Punch-Out'], short:['Insufficient Working Hours', r=>r.short>0], wait:['Awaiting Data', r=>r.st==='Awaiting Data'] };
+const attN = (d,k) => dayRecs(d).filter(ATTV[k][1]).length;
+const OFFDAY = ['Weekly Off','Holiday','On Leave','Awaiting Data'];
+const coverText = () => D.coverage ? 'Attendance data read up to '+fmtT(D.coverage) : 'No attendance data has been read yet';
+V['dash-hr'] = { t:'HR Overview', r(){
+  const sc = scope(), depts = [...new Set(sc.map(e => e.dept))].map(dn => ({ l:dn||'Not set', v:sc.filter(e => e.dept===dn).length, go:'emp-master', p:{f:{dept:dn}} })).sort((a,b)=>b.v-a.v);
+  const up = [];
+  sc.filter(e => e.status==='Probation').forEach(e => up.push([probEnd(e), 'Probation Ends', EN(e.id), 'amb']));
+  sc.filter(e => e.doj > TODAY).forEach(e => up.push([e.doj, 'New Joiner', EN(e.id), 'blu']));
+  D.leaves.filter(l => l.status==='Approved' && l.d1 > TODAY && inScope(l.e)).forEach(l => up.push([l.d1, 'Approved Leave', EN(l.e), 'blu']));
+  Object.keys(D.hol).filter(d => d > TODAY).forEach(d => up.push([d, 'Holiday', lnk(D.hol[d],'lv-hol',{y:d.slice(0,4)}), 'teal']));
+  sc.filter(e => e.status==='Notice Period' && e.lwd).forEach(e => up.push([e.lwd, 'Last Working Date', EN(e.id), 'red']));
+  const next = up.filter(u => u[0] >= TODAY).sort((a,b)=>a[0]<b[0]?-1:1).slice(0,7);
+  return kpis([ {l:'Total Active Employees',v:sc.length,go:'emp-master'}, {l:'New Joiners',v:sc.filter(e => e.doj >= addD(TODAY,-60)).length,s:'Last 60 days',c:'grn',go:'emp-master',p:{view:'new'}},
+    {l:'Employees Under Probation',v:sc.filter(e => e.status==='Probation').length,c:'amb',go:'emp-master',p:{f:{status:'Probation'}}}, {l:'Serving Notice Period',v:sc.filter(e => e.status==='Notice Period').length,c:'red',go:'emp-master',p:{f:{status:'Notice Period'}}},
+    {l:'Pending Leave Applications',v:D.leaves.filter(l => l.status==='Pending' && inScope(l.e)).length,c:'pur',go:'lv-apps',p:{f:{status:'Pending'}}}, {l:'My Pending Tasks',v:taskList().filter(t=>!t.done).length,c:'navy',go:taskList().some(t => !t.done && t.kind==='approval')?'tasks-appr':'tasks'} ], 'six') +
+   `<div class="g g3">${card('Department-Wise Headcount', hbar(depts))}
+    ${card('Attendance Today <small>'+fmtD(TODAY)+'</small>', D.hasPunches ? hbar(['present','late','early','leave','absent','missin','missout','wait'].map((k,i) => ({ l:ATTV[k][0], v:attN(TODAY,k), go:'att-daily', p:{view:k}, c:['#0b8a5b','#e0a100','#f45e1e','#035fff','#c8104f','#fa2378','#fa2378','#b4b4b4'][i] })), sc.length) : '<div class="empty">No attendance data yet.</div>', lnk('Attendance Overview','dash-att'))}
+    ${card('Coming Up', next.length ? '<div class="xl">' + next.map(u => `<div class="it"><div><div class="tt">${u[2]}</div><div class="ss">${u[1]}</div></div><div class="rr">${pill(fmtD(u[0]),u[3])}</div></div>`).join('') + '</div>' : '<div class="empty">Nothing scheduled.</div>')}</div>`;
+} };
+V['dash-att'] = { t:'Attendance Overview', act:() => can('refresh') ? btn('Refresh Attendance','attRefresh') : '', r(){
+  if(!D.hasPunches) return noPunches();
+  const d = TODAY, sc = scope(), recs = dayRecs(d), n = k => recs.filter(ATTV[k][1]).length, exp = recs.filter(r => !OFFDAY.includes(r.st)).length;
+  const K = (l,k,c) => ({ l, v:n(k), c, go:'att-daily', p:{view:k} });
+  const days = []; for(let x=d, i=0; days.length<12 && i<45; x=addD(x,-1), i++) if(dayRecs(x).some(r => !OFFDAY.includes(r.st))) days.unshift(x);
+  const all = Object.values(ATT).filter(r => r.d.startsWith(thisMonth()) && inScope(r.e) && isActive(E(r.e)) && !OFFDAY.includes(r.st));
+  const depts = [...new Set(sc.map(e => e.dept))].map(dn => { const rr = all.filter(r => E(r.e).dept===dn), v = rr.length ? Math.round(rr.filter(r => r.st!=='Absent').length/rr.length*100) : 0; return { l:dn||'Not set', v, t:rr.length?v+'%':'—', go:'att-monthly', p:{dept:dn} }; });
+  return kpis([ {l:'Total Active Employees',v:sc.length,c:'navy',go:'emp-master'}, K('Present Today','present','grn'), K('Absent Today','absent','red'), K('Late Arrivals','late','amb'), K('Early Departures','early','org'), K('Half Days','half','pur'),
+     K('Employees on Leave','leave','blu'), K('Employees on Weekly Off','wo','gry'), K('Missing Punch-In','missin','pink'), K('Missing Punch-Out','missout','pink'),
+     {l:'Pending Regularization',v:D.regs.filter(r => r.status==='Pending' && inScope(r.e)).length,c:'amb',go:'att-reg',p:{f:{status:'Pending'}}}, {l:'Attendance Percentage',v:exp?Math.round(n('present')/exp*100)+'%':'—',s:'Present ÷ expected today',c:'teal',go:'att-monthly'} ], 'six') +
+   `<div class="g g21">${card('Late Arrivals <small>Last 12 working days</small>', vcol(days.map(x => ({ l:fmtD(x), s:pd(x).getDate()+' '+MON[pd(x).getMonth()], v:attN(x,'late'), go:'att-daily', p:{d:x, view:'late'} })), {label:'Late arrivals per day'}))}
+    ${card('Department-Wise Attendance <small>'+mLabel(thisMonth())+'</small>', hbar(depts, 100))}</div>
+    ${card('Attendance Source', `<div class="it"><div><div class="tt">Biometric device data</div><div class="ss">${coverText()} · raw punches are kept unchanged, apart from the calculated attendance</div></div><div class="rr">${is('DS')?lnk('Integration Status','adm-integ'):''}</div></div>` +
+      (D.unmapped && D.unmapped.length ? `<div class="it"><div><div class="tt">${D.unmapped.length} device user(s) are not linked to an employee</div><div class="ss">Their punches are stored and counted as soon as they are linked</div></div><div class="rr">${btn('Link Device Users','bioMap',null,'s')}</div></div>` : ''))}`;
+} };
+A.attRefresh = () => send('att.refresh', {}, {keep:1});
+A.bioMap = () => ov('Device Users Without An Employee', D.unmapped.length ? `<div class="tw plain"><table><thead><tr><th>Biometric ID</th><th class="num">Punches</th><th>First Punch</th><th>Last Punch</th><th>Employee</th><th></th></tr></thead><tbody>${D.unmapped.map((u,i) => `<tr><td><b>${esc(u.bio)}</b></td><td class="num">${u.n}</td><td class="nw">${fmtT(u.first)}</td><td class="nw">${fmtT(u.last)}</td><td><select id="bm${i}" aria-label="Employee for ${esc(u.bio)}" style="min-width:180px"><option value="">Select</option>${D.emp.filter(e => !e.bio).map(e => opt(e.id, e.name)).join('')}</select></td><td>${btn('Link','bioMapOk',[u.bio,i],'s')}</td></tr>`).join('')}</tbody></table></div><div class="note">Only employees without a Biometric ID are offered. Past attendance is calculated at once.</div>` : '<div class="empty"><b>Every Device User Is Linked</b></div>', '', 'modal wide');
+A.bioMapOk = ([bio,i]) => { const emp = val('bm'+i); if(!emp){ toast('Select the employee.', 'er'); return; } send('bio.map', { bio, emp }, { keep:1, then:() => A.bioMap() }); };
+
+/* ================= Attendance shared views ================= */
+function calView(id, ym){
+  if(!haveMonth(ym)) return loading;
+  const first = pd(ym+'-01'), dim = new Date(first.getFullYear(), first.getMonth()+1, 0).getDate(), lead = (first.getDay()+6)%7;
+  let h = '<div class="cal">' + ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(x => `<div class="dh">${x}</div>`).join('') + '<div></div>'.repeat(lead);
+  for(let i=1;i<=dim;i++){ const d = ym+'-'+pad(i), r = attOf(id,d);
+    h += r ? `<button class="cd s-${ST_CODE[r.st]} ${d===TODAY?'today':''}" data-act="day" data-arg="${J([id,d])}" aria-label="${fmtD(d)}: ${r.st}"><b>${i}</b><span>${r.st}</span>${worked(r)?`<span>${tm(r.in)} – ${tm(r.out)}</span>`:''}</button>`
+           : `<div class="cd s-N ${d===TODAY?'today':''}"><b>${i}</b>${D.hol[d]?`<span>${esc(D.hol[d])}</span>`:''}</div>`; }
+  return h + '</div>' + legend();
+}
+const weekRecs = (id, d) => [0,1,2,3,4,5,6].map(i => attOf(id, addD(weekStart(d),i))).filter(Boolean);
+const weekHours = (id, d) => weekRecs(id, d).reduce((s,r) => s + r.credit, 0);
+function weekTable(id, ym){
+  if(!haveMonth(ym)) return loading;
+  const rows = [], req = RV('hoursPerWeek')*60;
+  for(let w = weekStart(ym+'-01'); w.slice(0,7) <= ym && w <= TODAY; w = addD(w,7)){ const rs = weekRecs(id, w), m = weekHours(id, w), end = addD(w,6);
+    if(rs.length) rows.push(`<tr><td class="nw">${fmtD(w).slice(0,-5)} – ${fmtD(end).slice(0,-5)}</td><td class="num">${dur(m)}</td><td class="num">${RV('hoursPerWeek')} h</td><td>${m >= req ? pill('Completed','grn') : rs.length < 7 && end >= TODAY ? pill('Week In Progress','blu') : rs.length < 7 ? pill('Partial Week','gry') : pill('Short by '+dur(req-m),'red')}</td></tr>`); }
+  return rows.length ? `<div class="tw plain"><table><thead><tr><th>Week</th><th class="num">Hours Credited</th><th class="num">Required</th><th>Status</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<div class="empty">No attendance in this month.</div>';
+}
+const treat = k => pill(k==='Waived' ? 'Waived' : k==='Fine' ? 'Fine' : 'Hourly Deduction');
+function shortTable(id, ym){
+  if(!haveMonth(ym)) return loading;
+  const a = assess(id, ym); if(!a.rows.length) return '<div class="empty"><b>No Working-Hour Shortfalls</b>No completed day of this month has a shortfall.</div>';
+  return `<div class="tw plain"><table><thead><tr><th>Date</th><th class="num">Shortfall</th><th>Treatment</th><th class="num">Amount</th><th style="min-width:210px">Reason</th></tr></thead><tbody>` + a.rows.map(r => `<tr class="rk" data-act="day" data-arg="${J([id,r.d])}"><td class="nw">${fmtD(r.d)}</td><td class="num">${r.short} min</td><td>${treat(r.kind)}</td><td class="num">${r.kind==='Waived'?'—':r.amt!=null?inr(r.amt):r.hrs+' h'}</td><td>${esc(r.why)}</td></tr>`).join('') + '</tbody></table></div>' +
+    '<div class="xs mut" style="margin-top:8px">Amounts are indicative. Nothing is deducted until payroll is approved.</div>' +
+    (a.escalate ? `<div class="note err" style="margin-top:10px">${a.count} shortfall instances this month, above the threshold of ${RV('esc')}.</div>` : '');
+}
+A.day = ([id,d]) => {
+  const r = attOf(id,d), e = E(id); if(!r) return;
+  const Sx = shiftAt(r.sh, d), a = assess(id, d.slice(0,7)).rows.find(x => x.d===d), reg = D.regs.find(x => x.e===id && x.d===d), viol = [];
+  const rl = (n) => is('DHFS') ? lnk('Rule '+n,'cfg-rules',{open:n}) : 'Rule '+n;
+  if(r.late) viol.push(`<b>Late Arrival.</b> Punch-in ${tm(r.in)} is ${r.late} minutes after the shift start ${tm(Sx.start)}, beyond the grace period. ${rl('R-ATT-001')}`);
+  if(r.early) viol.push(`<b>Early Departure.</b> Punch-out ${tm(r.out)} is before the shift end ${tm(Sx.end)}.`);
+  if(a) viol.push(`<b>Working-Hours Shortfall.</b> ${esc(a.why)} ${a.amt?'Indicative amount: '+inr(a.amt)+'.':''} ${rl('R-PAY-001')}`);
+  if(r.st.startsWith('Missing')) viol.push(`<b>${r.st}.</b> Treated as a half day until a regularization request is approved.`);
+  ov('Attendance Details', kv([['Employee', esc(e.name)+' · '+e.id],['Date', fmtD(d)+' ('+dow(d)+')'],['Assigned Shift', esc(Sx.name)],['Expected In-Time', tm(Sx.start)],['Actual In-Time', tm(r.in)],['Expected Out-Time', tm(Sx.end)],['Actual Out-Time', tm(r.out)],
+     ['Total Working Hours', r.work?dur(r.work):'—'],['Break Duration', Sx.brk?Sx.brk+' min':'Not deducted'],['Effective Working Hours', r.eff?dur(r.eff):'—'],['Late Arrival Duration', r.late?r.late+' min':'—'],['Early Departure Duration', r.early?r.early+' min':'—'],
+     ['Attendance Status', pill(r.st)],['Regularization Status', reg?pill(reg.status):'—'],['Attendance Source', esc(r.src||'—')]]) +
+    `<div class="sech">Raw Punches</div><div class="note">${r.orig ? 'Original device record: In '+tm(r.orig.in)+', Out '+tm(r.orig.out)+' ('+r.orig.st+'). Kept unchanged for audit. ' : ''}${r.raw.length ? r.raw.map(tm).join(' · ')+' from the biometric device. The device does not record punch direction, so the first punch of the day is the In-Time and the last is the Out-Time.' : r.st==='Awaiting Data' ? 'No punches have been read yet for this date. '+coverText()+'.' : 'No punches were received for this date.'}</div>` +
+    (viol.length ? `<div class="sech">Violations And Applicable Rules</div>` + viol.map(v => `<div class="note warn">${v}</div>`).join('') : ''),
+    id===D.me && !['Weekly Off','Holiday','On Leave'].includes(r.st) ? btn('Request Regularization','regForm',d) : '');
+};
+V['att-daily'] = { t:'Daily Attendance', r(p){
+  if(!D.hasPunches) return noPunches();
+  const d = p.d || TODAY, tab = p.tab || 'day'; if(!haveMonth(d.slice(0,7))) return loading;
+  let recs = dayRecs(d); if(p.view && ATTV[p.view]) recs = recs.filter(ATTV[p.view][1]);
+  const mv = n => J(Object.assign({}, p, { d:addD(d,n) })), reg = r => D.regs.find(x => x.e===r.e && x.d===r.d);
+  const ctl = `<div class="tb"><button class="b sec s" data-go="att-daily" data-p="${mv(-1)}">Previous Day</button><input type="date" id="attDate" data-ch="attDate" value="${d}" max="${TODAY}" aria-label="Attendance date" style="width:160px"><button class="b sec s" ${d>=TODAY?'disabled':''} data-go="att-daily" data-p="${mv(1)}">Next Day</button>
+    ${p.view?`<span class="chip">View: ${ATTV[p.view][0]}<button data-go="att-daily" data-p="${J({d})}" aria-label="Clear view">×</button></span>`:''}</div>`;
+  const day = tbl('attd', [ {k:'e',t:'Employee ID',nw:1}, {k:'name',t:'Employee Name',f:r=>EN(r.e),v:r=>E(r.e).name}, {k:'dept',t:'Department',v:r=>E(r.e).dept,f:r=>esc(E(r.e).dept)},
+     {k:'st',t:'Attendance Status',f:r=>pill(r.st),v:r=>r.st}, {k:'in',t:'Actual In-Time',f:r=>tm(r.in),v:r=>r.in??-1}, {k:'out',t:'Actual Out-Time',f:r=>tm(r.out),v:r=>r.out??-1},
+     {k:'eff',t:'Effective Working Hours',f:r=>r.eff?dur(r.eff):'—',v:r=>r.eff,num:1}, {k:'late',t:'Late By (Minutes)',f:r=>r.late||'—',v:r=>r.late,num:1}, {k:'early',t:'Early By (Minutes)',f:r=>r.early||'—',v:r=>r.early,num:1}, {k:'short',t:'Shortfall (Minutes)',f:r=>r.short||'—',v:r=>r.short,num:1},
+     {k:'sh',t:'Shift',f:r=>esc(shiftAt(r.sh,d).name)}, {k:'ei',t:'Expected In-Time',f:r=>tm(shiftAt(r.sh,d).start)}, {k:'eo',t:'Expected Out-Time',f:r=>tm(shiftAt(r.sh,d).end)},
+     {k:'reg',t:'Regularization Status',f:r=>reg(r)?pill(reg(r).status):'—',v:r=>(reg(r)||{}).status||''}, {k:'src',t:'Attendance Source'} ],
+     recs, { filters:['dept','st'], preset:p.f, row:r=>({act:'day',arg:[r.e,r.d]}), empty:'No Attendance Records', emptySub:'No records match this date and view. Employees without a Biometric ID have no attendance.' });
+  const ws = weekStart(d), wk = tbl('attw', [ {k:'name',t:'Employee Name',f:e=>EN(e.id),v:e=>e.name}, {k:'dept',t:'Department'} ].concat([0,1,2,3,4,5,6].map(i => ({ k:'d'+i, t:dow(addD(ws,i))+' '+pd(addD(ws,i)).getDate(), num:1, f:e=>{const r=attOf(e.id,addD(ws,i));return !r?'—':r.eff?dur(r.eff):`<span class="mut">${ST_CODE[r.st]||'—'}</span>`;}, v:e=>(attOf(e.id,addD(ws,i))||{}).eff||0 })))
+     .concat([ {k:'tot',t:'Week Total',num:1,f:e=>`<b>${dur(weekHours(e.id,d))}</b>`,v:e=>weekHours(e.id,d)}, {k:'req',t:'Required',num:1,f:()=>RV('hoursPerWeek')+' h'} ]), scope().filter(e => weekRecs(e.id,d).length), { filters:['dept'], row:e=>({go:'att-cal',p:{id:e.id}}) });
+  return tabs([['day','Daily'],['week','Weekly']], tab) + ctl + (tab==='day' ? day : `<p class="desc">Week of ${fmtD(ws)}. Approved leave and holidays are credited at ${RV('hoursPerDay')} hours.</p>` + wk);
+} };
+A.attDate = v => { if(v && v <= TODAY) go('att-daily', Object.assign({}, S.p, { d:v })); };
+V['att-monthly'] = { t:'Monthly Attendance', act:p => mSeg(p.m||thisMonth()), r(p){
+  if(!D.hasPunches) return noPunches();
+  const ym = p.m || thisMonth(); if(!haveMonth(ym)) return loading;
+  const dim = new Date(+ym.slice(0,4), +ym.slice(5), 0).getDate(), days = [...Array(dim)].map((_,i) => ym+'-'+pad(i+1)), has = e => days.some(d => attOf(e.id,d));
+  const rows = D.emp.filter(e => e.in && (!p.dept || e.dept===p.dept) && has(e)).map(e => { const rs = days.map(d => attOf(e.id,d)), hv = rs.filter(Boolean), n = f => hv.filter(f).length;
+    return { id:e.id, name:e.name, dept:e.dept, rs, present:n(worked), absent:n(r=>r.st==='Absent'), late:n(r=>r.late>0), half:n(r=>r.st==='Half Day'), leave:n(r=>r.st==='On Leave'), hours:Math.round(hv.reduce((s,r)=>s+r.eff,0)/60) }; });
+  const cols = [ {k:'name',t:'Employee',f:r=>EN(r.id),v:r=>r.name} ].concat(days.map((d,i) => ({ k:'x'+i, t:pd(d).getDate()+' '+dow(d)[0], f:r => r.rs[i] ? `<button class="mc s-${ST_CODE[r.rs[i].st]}" data-act="day" data-arg="${J([r.id,d])}" title="${fmtD(d)}: ${r.rs[i].st}">${ST_CODE[r.rs[i].st]}</button>` : '<span class="mut">·</span>' })),
+     [['present','Present'],['absent','Absent'],['late','Late'],['half','Half Day'],['leave','Leave'],['hours','Hours']].map(c => ({ k:c[0], t:c[1], num:1 })));
+  return (p.dept ? `<div class="tb"><span class="chip">Department: ${esc(p.dept)}<button data-go="att-monthly" data-p="${J({m:ym})}" aria-label="Clear filter">×</button></span></div>` : '') + `<div class="mgw">${tbl('attm', cols, rows, { cls:'sticky1', empty:'No Attendance In This Month' })}</div>` + legend();
+} };
+V['att-cal'] = { t:'Attendance Calendar', act:p => mSeg(p.m||thisMonth()), r(p){
+  if(!D.hasPunches) return noPunches();
+  const sc = scope(), id = p.id && inScope(p.id) ? p.id : sc[0].id, ym = p.m || thisMonth(); if(!haveMonth(ym)) return loading;
+  const rs = Object.values(ATT).filter(r => r.e===id && r.d.startsWith(ym)), a = assess(id, ym), n = f => rs.filter(f).length, list = inScope(id) && !sc.some(e => e.id===id) ? sc.concat(E(id)) : sc;
+  return `<div class="tb"><label class="sm mut" for="attEmp">Employee</label><select id="attEmp" data-ch="attEmp" style="width:260px">${list.map(e => opt(e.id, e.name+' · '+e.id, id)).join('')}</select></div>` +
+   kpis([ {l:'Present Days',v:n(worked),c:'grn'}, {l:'Late Arrivals',v:n(r=>r.late>0),c:'amb'}, {l:'Early Departures',v:n(r=>r.early>0),c:'org'}, {l:'Absent Days',v:n(r=>r.st==='Absent'),c:'red'}, {l:'Leave Days',v:n(r=>r.st==='On Leave'),c:'blu'}, {l:'Shortfall Instances',v:a.count,c:a.escalate?'red':'gry',s:'Threshold: more than '+RV('esc')} ], 'six') +
+   `<div class="g g21">${card(mLabel(ym), calView(id, ym))}<div class="stack">${card('Weekly Hours', weekTable(id, ym))}${card('Working-Hour Shortfalls', shortTable(id, ym))}</div></div>`;
+} };
+A.attEmp = id => go('att-cal', Object.assign({}, S.p, { id }));
+const reqText = r => [r.req_in!=null?'In-Time '+tm(r.req_in):'', r.req_out!=null?'Out-Time '+tm(r.req_out):''].filter(Boolean).join(', ');
+V['att-reg'] = { t:'Regularization', d:'Attendance correction requests. The original device record is always kept; an approved request recalculates the day.', act:() => btn('New Request','regForm',TODAY), open:id => A.regOpen(id), r(p){
+  const rows = D.regs, n = s => rows.filter(r => r.status===s).length, K = (s,c) => ({ l:s, v:n(s), c, go:'att-reg', p:{f:{status:s}} });
+  return kpis([ K('Pending','amb'), K('Approved','grn'), K('Rejected','red') ]) + tbl('regs', regCols(), rows, { filters:['kind','status'], preset:p.f, row:r=>({act:'regOpen',arg:r.id}), empty:'No Regularization Requests' });
+} };
+const regCols = () => [ {k:'id',t:'Request ID',nw:1}, {k:'name',t:'Employee Name',f:r=>EN(r.e),v:r=>E(r.e).name}, {k:'d',t:'Attendance Date',f:r=>fmtD(r.d),v:r=>r.d,nw:1}, {k:'kind',t:'Correction Type'}, {k:'req',t:'Requested Correction',f:reqText}, {k:'reason',t:'Reason'},
+  {k:'appr',t:'Approver',f:r=>esc(E(r.approver).name),v:r=>E(r.approver).name}, {k:'on',t:'Raised On',f:r=>fmtD(r.on),v:r=>r.on,nw:1}, {k:'status',t:'Status',f:r=>pill(r.status),v:r=>r.status} ];
+const decided = r => r.decided_by ? [['Decided By', esc(E(r.decided_by).name)],['Decided On', fmtT(r.decided_at)],['Comment', esc(r.decision_note||'—')]] : [];
+Object.assign(A, {
+  regOpen(id){ const r = D.regs.find(x => x.id===id); if(!r){ toast('This request is not available to you.', 'er'); return; }
+    const a = attOf(r.e, r.d), o = a ? (a.orig || a) : null, cnt = D.regs.filter(x => x.e===r.e && x.d.slice(0,7)===r.d.slice(0,7) && x.status!=='Rejected').length;
+    ov('Regularization Request '+r.id, `<div class="pname">${esc(E(r.e).name)}</div>` + steps(['Request Submitted','Approver Decision','Attendance Recalculated'], statusOf(r)) +
+      kv([['Attendance Date', fmtD(r.d)],['Correction Type', r.kind],['Requested Correction', reqText(r)],['Reason', esc(r.reason)],['Approver', esc(E(r.approver).name)],['Raised On', fmtD(r.on)],['Status', pill(r.status)]].concat(decided(r))) +
+      (o ? `<div class="sech">Original Record</div><div class="note">In-Time ${tm(o.in)} · Out-Time ${tm(o.out)} · ${o.st||'—'}. This record stays available for audit after approval.</div>` : '') +
+      `<div class="note">Requests for this month: ${cnt} of ${RV('regMax')} · submitted ${Math.max(0,Math.round((pd(r.on)-pd(r.d))/864e5))} day(s) after the attendance date. The limits stay information only until their rules are approved.</div>`,
+      r.can ? btn('Reject','regDecide',[id,0],'dng') + btn('Approve','regDecide',[id,1],'ok') : '', 'drawer'); },
+  regDecide([id,ok]){ const r = D.regs.find(x => x.id===id), done = reason => send('reg.decide', { id, ok:!!ok, reason });
+    ok ? ask('Approve Regularization', 'The attendance for '+fmtD(r.d)+' is recalculated with the requested correction.', 'Approve Request', done, {cls:'ok'}) : ask('Reject Regularization', 'The attendance record stays as captured by the device.', 'Reject Request', done, {reason:1, cls:'dng'}); },
+  regForm(d){ const a = attOf(D.me, d) || {}; ov('Request Attendance Regularization', `<div class="fg">${field('f_d','Attendance Date', `<input type="date" id="f_d" value="${d}" max="${TODAY}">`, {req:1})}
+     ${field('f_kind','Correction Type', sel('f_kind',['Missing Punch-In','Missing Punch-Out','Incorrect Punch-In','Incorrect Punch-Out','Incorrect Attendance Status','Other Approved Reason'], a.st), {req:1})}
+     ${field('f_req_in','Requested In-Time','<input type="time" id="f_req_in">')}${field('f_req_out','Requested Out-Time','<input type="time" id="f_req_out">')}
+     ${field('f_reason','Reason','<textarea id="f_reason"></textarea>', {req:1, full:1, hint:'At least 10 characters.'})}</div>`,
+     btn('Submit Request','regSave'), 'modal', esc(me().name)+(me().mgr?' · approver: '+esc(E(me().mgr).name):'')); },
+  regSave(){ send('reg.create', form()); }
+});
+
+/* ================= Leave ================= */
+const lvRows = () => D.leaves;
+Object.assign(A, {
+  async ledger(id){ try { const rows = await api('ledger?id='+encodeURIComponent(id));
+    ov('Leave Transaction History', `<div class="pname">${esc(E(id).name)}</div>` + (rows.length ? `<div class="tw plain"><table><thead><tr><th>Date</th><th>Transaction</th><th class="num">Credit</th><th class="num">Debit</th><th class="num">Balance</th></tr></thead><tbody>` +
+     rows.map(r => `<tr><td class="nw">${fmtD(r[0])}</td><td>${esc(r[1])}</td><td class="num">${r[2]||'—'}</td><td class="num">${r[3]||'—'}</td><td class="num"><b>${r[4]}</b></td></tr>`).join('') + '</tbody></table></div><div class="note">Balances are built from this ledger, so every credit and deduction can be traced.</div>' : '<div class="empty"><b>No Transactions Yet</b></div>')); } catch(e){ toast(e.message, 'er'); } },
+  lvOpen(id){ const l = D.leaves.find(x => x.id===id); if(!l){ toast('This application is not available to you.', 'er'); return; }
+    const e = E(l.e), clash = D.leaves.filter(x => x.id!==id && /Pending|Approved|Requested/.test(x.status) && E(x.e).dept===e.dept && x.e!==l.e && x.d1<=l.d2 && x.d2>=l.d1), ask2 = l.status==='Cancellation Requested';
+    ov('Leave Application '+l.id, `<div class="pname">${esc(e.name)}</div>` + steps(['Applied','Approver Decision','Balance And Attendance Updated'], statusOf(l)) +
+      kv([['Leave Type', esc(ltName(l.type))],['From Date', fmtD(l.d1)],['To Date', fmtD(l.d2)],['Full Day / Half Day', l.half?'Half Day':'Full Day'],['Number of Leave Days', l.days],D.bal[l.e]?['Available Leave Balance', bal(l.e).avail+' days']:null,['Reason', esc(l.reason)],['Approver', esc(E(l.approver).name)],['Applied On', fmtD(l.on)],['Approval Status', pill(l.status)]].concat(decided(l))) +
+      (ask2 ? `<div class="note warn"><b>Cancellation requested.</b> ${esc(l.decision_note)}</div>` : '') +
+      (l.can ? `<div class="sech">Team Availability For These Dates</div>` + (clash.length ? clash.map(x => `<div class="note warn">${esc(E(x.e).name)} has ${x.status==='Pending'?'requested':'approved'} leave from ${fmtD(x.d1)} to ${fmtD(x.d2)}.</div>`).join('') : `<div class="note good">No one else in ${esc(e.dept)} is on leave during this period.</div>`) : ''),
+      l.can ? btn(ask2?'Keep The Leave':'Reject','lvDecide',[id,0],'dng') + btn(ask2?'Confirm Cancellation':'Approve','lvDecide',[id,1],'ok') : l.e!==D.me ? '' : l.status==='Pending' ? btn('Withdraw Application','lvCancel',id,'sec') : l.status==='Approved' && l.d1 > TODAY ? btn('Request Cancellation','lvCancel',id,'sec') : '', 'drawer'); },
+  lvDecide([id,ok]){ const l = D.leaves.find(x => x.id===id), c = l.status==='Cancellation Requested', done = reason => send('leave.decide', { id, ok:!!ok, reason }), what = `${l.days} day(s) of ${esc(ltName(l.type))} for ${esc(E(l.e).name)}.`;
+    ok ? ask(c?'Confirm Cancellation':'Approve Leave', what+(c?' The balance and the attendance are restored.':''), c?'Confirm Cancellation':'Approve Leave', done, {cls:'ok'}) : ask(c?'Keep The Leave':'Reject Leave', 'The leave balance is not changed.', c?'Keep The Leave':'Reject Leave', done, {reason:1, cls:'dng', cancel:'Go Back'}); },
+  lvCancel(id){ const l = D.leaves.find(x => x.id===id);
+    l.status==='Pending' ? ask('Withdraw Application', 'The application is closed. You can apply again.', 'Withdraw Application', () => send('leave.cancel', { id })) :
+    ask('Request Leave Cancellation', 'Approved leave is cancelled only after the approver confirms. The balance is restored on confirmation.', 'Send Cancellation Request', reason => send('leave.cancel', { id, reason }), {reason:1}); },
+  leaveForm(){ const b = bal(D.me), d = addD(TODAY,1);
+    ov('Apply For Leave', `<div class="note">Available Earned Leave balance: <b>${b.avail} days</b>${b.pending?' · '+b.pending+' day(s) already awaiting approval':''}</div><div class="fg">
+     ${field('f_type','Leave Type', `<select id="f_type">${D.leaveTypes.filter(t => t.status==='Active').map(t => opt(t.code, t.name)).join('')}</select>`, {req:1})}<div class="f"><label>Half Day</label><label class="chk"><input type="checkbox" id="f_half"> Half day (one date only)</label></div>
+     ${field('f_d1','From Date', `<input type="date" id="f_d1" value="${d}">`, {req:1})}${field('f_d2','To Date', `<input type="date" id="f_d2" value="${d}">`, {req:1})}
+     ${field('f_reason','Reason','<textarea id="f_reason"></textarea>', {req:1, full:1})}</div>`, btn('Submit Application','leaveSave'), 'modal', esc(me().name)+(me().mgr?' · approver: '+esc(E(me().mgr).name):'')); },
+  leaveSave(){ send('leave.apply', form()); },
+  holForm([y,id]){ const h = id ? D.cals.find(c => c.year===y).rows.find(r => r.id===id) : { name:'', d:'', type:'Festival', mand:'Mandatory' };
+    ov(id?'Edit Holiday':'Add Holiday', `<div class="fg">${field('f_name','Holiday Name',`<input id="f_name" value="${esc(h.name)}">`,{req:1})}${field('f_d','Holiday Date',`<input type="date" id="f_d" value="${h.d}" min="${y}-01-01" max="${y}-12-31">`,{hint:'Every date is needed before the calendar can be submitted.'})}
+      ${field('f_type','Holiday Type',sel('f_type',['Festival','National','National / State','Company'],h.type))}${field('f_mand','Mandatory / Optional',sel('f_mand',['Mandatory','Optional'],h.mand))}</div>`, (id?btn('Remove Holiday','holRemove',[y,id],'dng'):'')+btn('Save Holiday','holSave',[y,id])); },
+  holSave([year,id]){ send('hol.save', Object.assign(form(), { year, id })); },
+  holRemove([year,id]){ ask('Remove Holiday', 'The holiday is removed from the draft calendar.', 'Remove Holiday', () => send('hol.remove', { year, id }), {cls:'dng'}); },
+  holStep([year,step]){ const t = { submit:['Submit Calendar For Review','The Director is asked to review the calendar.','Submit For Review'], approve:['Approve Holiday Calendar','HR can publish the calendar after your approval.','Approve Calendar'],
+      publish:['Publish Holiday Calendar','The calendar becomes visible to all employees and is used by Attendance and Leave. A published calendar cannot be edited.','Publish Calendar'], return:['Return To Draft','HR can edit the calendar again.','Return To Draft'] }[step];
+    ask(t[0]+' '+year, t[1], t[2], () => send('hol.step', { year, step }), {cls:step==='return'?'dng':'ok'}); }
+});
+const lvCols = () => [ {k:'id',t:'Application ID',nw:1}, {k:'name',t:'Employee Name',f:l=>EN(l.e),v:l=>E(l.e).name}, {k:'type',t:'Leave Type',f:l=>esc(ltName(l.type)),v:l=>ltName(l.type)}, {k:'d1',t:'From Date',f:l=>fmtD(l.d1),v:l=>l.d1,nw:1}, {k:'d2',t:'To Date',f:l=>fmtD(l.d2),v:l=>l.d2,nw:1},
+  {k:'days',t:'Leave Days',num:1}, {k:'reason',t:'Reason'}, {k:'appr',t:'Approver',f:l=>esc(E(l.approver).name),v:l=>E(l.approver).name}, {k:'on',t:'Applied On',f:l=>fmtD(l.on),v:l=>l.on,nw:1}, {k:'status',t:'Approval Status',f:l=>pill(l.status),v:l=>l.status} ];
+V['lv-apps'] = { t:'Leave Applications', act:() => btn('Apply For Leave','leaveForm'), open:id => A.lvOpen(id), r(p){
+  const rows = lvRows(), live = rows.filter(l => /Pending|Approved|Requested/.test(l.status)), n = s => rows.filter(l => l.status===s).length, tab = p.tab || 'list';
+  const days = [...Array(14)].map((_,i) => addD(TODAY, i-1)), who = scope().filter(e => live.some(l => l.e===e.id && l.d2 >= days[0] && l.d1 <= days[13]));
+  const off = (e,d) => (myShift(e.id).off||'6').split(',').includes(String((pd(d).getDay()+6)%7));
+  const cal = () => `<div class="tw sticky1"><table class="mg"><thead><tr><th>Employee</th>${days.map(d => `<th>${pd(d).getDate()} ${MON[pd(d).getMonth()]}<br>${dow(d)}</th>`).join('')}</tr></thead><tbody>` + (who.length ? who.map(e => `<tr><td>${EN(e.id)}<div class="xs mut">${esc(e.dept)}</div></td>` + days.map(d => { const l = live.find(x => x.e===e.id && x.d1<=d && x.d2>=d);
+      return off(e,d) ? '<td><span class="mc s-WO">WO</span></td>' : D.hol[d] ? '<td><span class="mc s-H">H</span></td>' : l ? `<td><button class="mc ${l.status==='Pending'?'s-L':'s-LV'}" data-act="lvOpen" data-arg="${J(l.id)}" title="${esc(ltName(l.type))} · ${l.status}">${l.status==='Pending'?'?':'LV'}</button></td>` : '<td class="mut">·</td>'; }).join('') + '</tr>').join('') : `<tr><td colspan="15"><div class="empty"><b>No Leave In The Next Two Weeks</b></div></td></tr>`) +
+    `</tbody></table></div><div class="lg"><span><i class="s-LV"></i>Approved Leave</span><span><i class="s-L"></i>Awaiting Approval</span><span><i class="s-WO"></i>Weekly Off</span><span><i class="s-H"></i>Holiday</span></div>`;
+  return kpis([ {l:'Pending Leave Applications',v:n('Pending'),c:'amb',go:'lv-apps',p:{f:{status:'Pending'}}}, {l:'Approved Leaves',v:n('Approved'),c:'grn',go:'lv-apps',p:{f:{status:'Approved'}}}, {l:'Rejected Leaves',v:n('Rejected'),c:'red',go:'lv-apps',p:{f:{status:'Rejected'}}},
+     {l:'Leave Without Pay',v:scope().reduce((s,e)=>s+bal(e.id).lwp,0),s:'Days this year',c:'pur',go:'lv-apps',p:{f:{type:'Leave Without Pay'}}}, {l:'Upcoming Leaves',v:rows.filter(l=>l.status==='Approved'&&l.d1>TODAY).length,c:'blu',go:'lv-apps',p:{tab:'cal'}} ]) +
+    tabs([['list','Applications'],['cal','Team Leave Calendar']], tab) + (tab==='cal' ? cal() : tbl('lv', lvCols(), rows, { filters:['type','status'], preset:p.f, row:l=>({act:'lvOpen',arg:l.id}), empty:'No Leave Applications Yet' }));
+} };
+V['lv-bal'] = { t:'Leave Balances', d:'Earned Leave is credited automatically on the 1st of every month. Select a row to see every credit and deduction.', r:p =>
+  tbl('lvb', [ {k:'id',t:'Employee ID',nw:1}, {k:'name',t:'Employee Name',f:e=>EN(e.id),v:e=>e.name}, {k:'dept',t:'Department'} ].concat([['open','Opening Leave Balance'],['credited','Earned Leave Credited'],['availed','Leaves Availed'],['avail','Available Leave Balance'],['pending','Pending Approval'],['lwp','Leave Without Pay']].map(c => ({ k:c[0], t:c[1], num:1, v:e=>bal(e.id)[c[0]], f:e=>c[0]==='avail'?`<a class="lk">${bal(e.id).avail}</a>`:bal(e.id)[c[0]] }))),
+    scope(), { filters:['dept'], preset:p.f, row:e=>({act:'ledger',arg:e.id}) }) };
+V['lv-hist'] = { t:'Leave History', r:() => tbl('lvh', lvCols(), lvRows().filter(l => l.status!=='Pending').sort((a,b)=>a.d1<b.d1?1:-1), { filters:['type','status'], row:l=>({act:'lvOpen',arg:l.id}), empty:'No Leave History Yet' }) };
+V['lv-hol'] = { t:'Annual Holiday Calendar', r(p){
+  if(!D.cals.length) return '<div class="card empty"><b>No Published Holiday Calendar</b>The calendar appears here when HR publishes it.</div>';
+  const y = +(p.y || TODAY.slice(0,4)), c = D.cals.find(k => k.year===y) || D.cals[D.cals.length-1], edit = can('holEdit') && c.stage===0, stat = ['Draft','In Review','Approved','Published'][c.stage];
+  const seg = D.cals.length > 1 ? `<div class="tb"><span class="seg">${D.cals.map(k => `<button class="${k===c?'on':''}" data-go="lv-hol" data-p="${J({y:String(k.year)})}">${k.year}</button>`).join('')}</span></div>` : '';
+  const sb = (t,s,cls='ok') => btn(t,'holStep',[c.year,s],'s '+cls);
+  return seg + card(`Holiday Calendar ${c.year} <small>${stat}</small>`, (c.stage<3 ? steps(['Draft','Review','Approved','Published'], c.stage) : '') +
+    `<div class="tw plain"><table><thead><tr><th>Holiday Name</th><th>Holiday Date</th><th>Day</th><th>Holiday Type</th><th>Mandatory / Optional</th><th>Check</th>${edit?'<th></th>':''}</tr></thead><tbody>` +
+    c.rows.map(r => `<tr><td>${esc(r.name)}</td><td class="nw">${fmtD(r.d)}</td><td>${r.d?dow(r.d):'—'}</td><td>${esc(r.type)}</td><td>${r.mand}</td><td>${!r.d ? pill('Date Not Set','red') : pd(r.d).getDay()===0 ? pill('Falls On Sunday','amb') : pill('Working Day','grn')}</td>${edit?`<td>${btn('Edit','holForm',[c.year,r.id],'s sec')}</td>`:''}</tr>`).join('') + '</tbody></table></div>' +
+    (c.stage<3 ? `<div class="note warn" style="margin-top:10px">A calendar affects attendance and leave only after it is published. Check festival dates against the Maharashtra Government notification before you submit them.</div>` : ''),
+    (edit ? btn('Add Holiday','holForm',[c.year,0],'s sec') + btn('Submit For Review','holStep',[c.year,'submit'],'s') : '') + (can('holApprove') && c.stage===1 ? sb('Return To Draft','return','sec') + sb('Approve Calendar','approve') : '') + (can('holEdit') && c.stage===2 ? sb('Publish Calendar','publish') : ''));
+} };
+
+/* ================= My Workspace ================= */
+V['ws-home'] = { t:'My Dashboard', r(){
+  const e = me(), m = thisMonth(), a = assess(e.id, m), wk = weekHours(e.id, TODAY), b = bal(e.id), td = attOf(e.id, TODAY) || {}, mine = r => r.e===e.id && /Pending|Requested/.test(r.status), nh = Object.keys(D.hol).sort().find(d => d > TODAY), hr = +new Date().getHours();
+  return `<div class="card" style="margin-bottom:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><span class="av lg">${ini(e.name)}</span><div><div class="pname">Good ${hr<12?'morning':hr<17?'afternoon':'evening'}, ${esc(e.name.split(' ')[0])}</div><div class="sm mut">${esc(e.desig)} · ${esc(e.dept)} · ${e.id}</div></div>
+     <div class="ha">${btn('Apply For Leave','leaveForm')}${btn('Request Regularization','regForm',TODAY,'sec')}</div></div>` +
+   kpis([ {l:'Hours This Week',v:dur(wk),s:'Of '+RV('hoursPerWeek')+' hours required',c:wk>=RV('hoursPerWeek')*60?'grn':'amb',go:'ws-att'}, {l:'Working-Hour Shortfalls',v:a.count,s:mLabel(m)+' · threshold: more than '+RV('esc'),c:a.escalate?'red':a.count?'amb':'grn',go:'ws-att'},
+     {l:'Available Leave Balance',v:b.avail,s:'Earned Leave days',c:'blu',go:'ws-leave'}, {l:'Open Requests',v:D.leaves.filter(mine).length+D.regs.filter(mine).length,c:'pur',go:'ws-req'}, {l:'My Pending Tasks',v:taskList().filter(t=>!t.done).length,c:'navy',go:'tasks'}, {l:'Next Holiday',v:nh?pd(nh).getDate()+' '+MON[pd(nh).getMonth()]:'—',s:nh?esc(D.hol[nh]):'',c:'teal',go:'lv-hol'} ], 'six') +
+   `<div class="g g21">${card('Working-Hour Notices <small>'+mLabel(m)+'</small>', shortTable(e.id, m), lnk('My Attendance','ws-att'))}
+    <div class="stack">${card('Today <small>'+fmtD(TODAY)+'</small>', kv([['In-Time', tm(td.in)],['Out-Time', tm(td.out)],['Effective Hours', td.eff?dur(td.eff):'—'],['Status', pill(td.st||'—')]]) + `<div class="xs mut" style="margin-top:8px">${coverText()}.</div>`)}
+    ${card('Company Policies', `<div class="it"><div><div class="tt">Attendance and Working Hours Policy</div></div><div class="rr">${D.ack ? pill('Acknowledged','grn') : btn('Read And Acknowledge','policy',null,'s')}</div></div>`)}</div></div>`;
+} };
+V['ws-att'] = { t:'My Attendance', act:p => mSeg(p.m||thisMonth()), r(p){ const id = D.me, ym = p.m || thisMonth();
+  if(!me().bio) return '<div class="card empty"><b>No Biometric ID On Your Record</b>Ask HR to link your attendance device number.</div>'; if(!D.hasPunches) return noPunches();
+  return `<div class="g g21">${card('My Attendance Calendar <small>'+mLabel(ym)+'</small>', calView(id, ym))}<div class="stack">${card('Weekly Hours', weekTable(id, ym))}${card('Working-Hour Shortfalls', shortTable(id, ym))}</div></div>`; } };
+V['ws-leave'] = { t:'My Leaves', act:() => btn('Apply For Leave','leaveForm'), r(){ const b = bal(D.me), mine = D.leaves.filter(l => l.e===D.me), K = (l,v,c) => ({ l, v, c, act:'ledger', arg:D.me });
+  return kpis([ K('Opening Leave Balance',b.open,'gry'), K('Earned Leave Credited',b.credited,'grn'), K('Leaves Availed',b.availed,'org'), K('Available Leave Balance',b.avail,'blu'), {l:'Days Awaiting Approval',v:b.pending,c:'amb'}, {l:'Leave Without Pay',v:b.lwp,c:'pur'} ], 'six') +
+    tbl('mylv', lvCols().filter(c => c.k!=='name'), mine.slice().sort((a,b)=>a.d1<b.d1?1:-1), { row:l=>({act:'lvOpen',arg:l.id}), search:false, empty:'No Leave Applications Yet', emptySub:'Use Apply For Leave to raise your first request.' }); } };
+V['ws-docs'] = { t:'Company Policies', r:() => card('', `<div class="it"><div><div class="tt">Attendance and Working Hours Policy</div><div class="ss">Working hours, the weekly tolerance, the shortfall fine and hourly deductions.${D.ack?' Acknowledged on '+fmtT(D.ack)+'.':''}</div></div><div class="rr">${D.ack ? pill('Acknowledged','grn') : ''} ${btn(D.ack?'Read Policy':'Read And Acknowledge','policy',null,'s')}</div></div>`) };
+A.policy = () => { const s = myShift(D.me), li = t => `<li>${t}</li>`;
+  ov('Attendance and Working Hours Policy', `<ul style="margin:0;padding-left:18px;line-height:1.7">${[`Your shift is ${esc(s.name)}, ${tm(s.start)} to ${tm(s.end)}. The grace period for arrival is ${RV('grace')} minutes.`, `The required working time is ${RV('hoursPerDay')} hours per day and ${RV('hoursPerWeek')} hours per week.`,
+    'The first punch of the day is your In-Time and the last is your Out-Time.', 'A day with a missing punch counts as a half day until a regularization request is approved.', `A shortfall of up to ${RV('tolMin')} minutes is tolerated ${RV('tolPerWeek')} time(s) per week. From the next instance in the same week a fine of ${inr(RV('fine'))} per day applies.`,
+    `A shortfall above ${RV('tolMin')} minutes is rounded up to the next full hour at the hourly rate.`, `More than ${RV('esc')} shortfalls in a month are reported to your manager and HR.`, 'If a record is wrong, request a regularization from My Attendance.'].map(li).join('')}</ul><div class="note">The values come from the approved rule master and may change with notice.</div>`, D.ack ? '' : btn('Acknowledge Policy','ack')); };
+A.ack = () => send('policy.ack', {});
+V['ws-req'] = { t:'My Requests', r(){ const id = D.me;
+  const rows = D.leaves.filter(l => l.e===id).map(l => ({ id:l.id, type:'Leave Application', det:ltName(l.type)+' · '+fmtD(l.d1)+(l.d2!==l.d1?' to '+fmtD(l.d2):''), on:l.on, appr:E(l.approver).name, status:l.status, act:'lvOpen' }))
+    .concat(D.regs.filter(r => r.e===id).map(r => ({ id:r.id, type:'Attendance Regularization', det:r.kind+' · '+fmtD(r.d), on:r.on, appr:E(r.approver).name, status:r.status, act:'regOpen' }))).sort((a,b)=>a.on<b.on?1:-1);
+  return tbl('myreq', reqCols(), rows, { filters:['type','status'], row:r=>({act:r.act,arg:r.id}), empty:'No Requests Yet' }); } };
+const reqCols = () => [ {k:'id',t:'Request ID',nw:1}, {k:'type',t:'Request Type'}, {k:'det',t:'Details'}, {k:'on',t:'Raised On',f:r=>fmtD(r.on),v:r=>r.on,nw:1}, {k:'appr',t:'Approver'}, {k:'status',t:'Status',f:r=>pill(r.status),v:r=>r.status} ];
+
+/* ================= Employees ================= */
+V['emp-master'] = { t:'Employee Master', act:() => can('empEdit') ? btn('Import From Excel','impForm',null,'sec') + btn('Add Employee','empForm') : '', r(p){
+  const tab = p.tab || 'cur'; let rows = tab==='former' ? D.emp.filter(e => e.in && !isActive(e)) : scope();
+  if(p.view==='new') rows = rows.filter(e => e.doj >= addD(TODAY,-60));
+  const cols = [ {k:'id',t:'Employee ID',nw:1}, {k:'name',t:'Employee Name',f:e=>EN(e.id),v:e=>e.name}, {k:'dept',t:'Department'}, {k:'desig',t:'Designation'}, {k:'mgr',t:'Reporting Manager',f:e=>EN(e.mgr),v:e=>e.mgr?E(e.mgr).name:''}, {k:'branch',t:'Branch'},
+    {k:'doj',t:'Joining Date',f:e=>fmtD(e.doj),v:e=>e.doj,nw:1}, {k:'type',t:'Employment Type'}, {k:'status',t:'Employment Status',f:e=>pill(e.status),v:e=>e.status}, {k:'bio',t:'Biometric ID',f:e=>e.bio?esc(e.bio):pill('Not Set','red'),v:e=>e.bio||''} ];
+  if(tab==='former') cols.push({k:'lwd',t:'Last Working Date',f:e=>fmtD(e.lwd),v:e=>e.lwd,nw:1});
+  if(can('pay')) cols.push({k:'ctc',t:'Annual CTC',num:1,f:e=>inr(e.ctc),v:e=>e.ctc??0});
+  return (is('DHF') ? tabs([['cur','Current Employees'],['former','Former Employees']], tab) : '') + (p.view==='new' ? `<div class="tb"><span class="chip">New joiners in the last 60 days<button data-go="emp-master" aria-label="Clear">×</button></span></div>` : '') +
+    tbl('emp', cols, rows, { filters:['dept','status','type'], preset:p.f, row:e=>({go:'emp-profile',p:{id:e.id}}), empty:tab==='former'?'No Former Employees':'No Employees Yet' });
+} };
+Object.assign(A, {
+  empForm(id){ const e = id ? E(id) : { type:'Full-Time', doj:TODAY }, t = (k,l,o={},type='text') => field('f_'+k, l, `<input type="${type}" id="f_${k}" value="${esc(e[k]??'')}" ${o.list?`list="${o.list}"`:''}>`, o);
+    const list = (n,k) => `<datalist id="${n}">${[...new Set(D.emp.map(x => x[k]).filter(Boolean))].sort().map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
+    ov(id?'Edit Employee':'Add Employee', `<div class="sech">Employment</div><div class="fg">${t('name','Employee Name',{req:1})}${t('dept','Department',{req:1,list:'dlD'})}${t('desig','Designation',{req:1,list:'dlG'})}
+      ${field('f_mgr','Reporting Manager',`<select id="f_mgr"><option value="">None</option>${D.emp.filter(x => isActive(x) && x.id!==id).map(x => opt(x.id, x.name+' · '+x.desig, e.mgr)).join('')}</select>`,{hint:'Approves leave and regularization.'})}${t('branch','Branch',{list:'dlB'})}${t('doj','Joining Date',{req:1},'date')}
+      ${field('f_type','Employment Type',sel('f_type',['Full-Time','Intern','Contract'],e.type))}${field('f_status','Employment Status',`<select id="f_status">${id?'':'<option value="">From the joining date</option>'}${['Active','Probation','Notice Period','Relieved'].map(s => opt(s,s,e.status)).join('')}</select>`)}${t('lwd','Last Working Date',{hint:'For Notice Period and Relieved.'},'date')}
+      ${t('bio','Biometric ID',{hint:'The user number on the attendance device.'})}${t('email','Official Email ID')}${t('phone','Contact Number')}</div>${list('dlD','dept')}${list('dlG','desig')}${list('dlB','branch')}
+      <div class="sech">Personal</div><div class="fg">${t('dob','Date of Birth',{},'date')}${t('personal_email','Personal Email')}${t('emg_name','Emergency Contact Name')}${t('emg_rel','Relationship')}${t('emg_phone','Emergency Contact Number')}</div>
+      ${id ? `<div class="sech">This Change</div><div class="fg">${field('f_eff','Effective From',`<input type="date" id="f_eff" value="${TODAY}">`,{hint:'Recorded in the employment history.'})}</div>`
+        : `<div class="sech">Opening Values</div><div class="fg">${can('salaryEdit')?field('f_ctc','Annual CTC (₹)','<input id="f_ctc" inputmode="numeric">'):''}${field('f_opening','Opening Leave Balance (Days)','<input id="f_opening" inputmode="decimal">')}${field('f_opening_on','Opening Balance Date',`<input type="date" id="f_opening_on" value="${TODAY.slice(0,7)}-01">`,{hint:'Monthly credits start from this month.'})}</div>`}`,
+      btn('Save Employee','empSave',id||''), 'modal wide', id||'The Employee ID is generated when you save.'); },
+  empSave(id){ send('emp.save', Object.assign(form(), id ? { id } : {}), { then:d => go('emp-profile', { id:d.id }) }); },
+  salForm(id){ ov('Record Salary', `<div class="fg">${field('f_ctc','Annual CTC (₹)','<input id="f_ctc" inputmode="numeric">',{req:1})}${field('f_eff','Effective From',`<input type="date" id="f_eff" value="${TODAY}">`,{req:1})}${field('f_reason','Reason',sel('f_reason',['Annual revision','Promotion','Confirmation','Joining salary','Correction']),{req:1})}</div><div class="note">A new dated row is added. Earlier salaries stay in the history.</div>`, btn('Save Salary','salSave',id), 'modal', esc(E(id).name)); },
+  salSave(id){ send('emp.salary', Object.assign(form(), { id })); },
+  sensForm(id){ ov('Statutory And Banking Information', `<div class="note">Leave a field empty to keep its stored value. Values are stored encrypted and shown masked.</div><div class="fg">${SENS.map(s => field('f_'+s[0], s[1], `<input id="f_${s[0]}" autocomplete="off">`)).join('')}</div>`, btn('Save','sensSave',id), 'modal', esc(E(id).name)); },
+  sensSave(id){ send('emp.sensitive', Object.assign(form(), { id })); },
+  reveal([id,f,label]){ ask('Reveal '+label, 'The full value is shown once. Your access is recorded in the audit log.', 'Reveal Value', reason => send('emp.reveal', { id, field:f, reason }, { then:d => ov(label, `<div class="pname num">${esc(d.value)}</div>`, '', 'modal', esc(E(id).name)) }), {reason:1, reasonLabel:'Reason For Access'}); },
+  impForm(){ ov('Import Employees From Excel', `<div class="note">1. Download the template and fill one row per employee. 2. Select the file: every row is checked first and nothing is saved. 3. Import when the check has no errors.</div><div><a class="b sec s" href="/api/employee-template" download>Download Template</a></div>
+     <div class="f"><label for="impFile">Excel or CSV file</label><input type="file" id="impFile" data-ch="impCheck" accept=".xlsx,.csv" style="padding-top:6px"></div><div id="impOut"></div>`, '<span id="impGo"></span>', 'modal wide'); },
+  async impCheck(_v, el){ const f = el.files[0]; if(!f) return; if(f.size > 5e6){ toast('Select a file of at most 5 MB.', 'er'); return; }
+    const data = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.readAsDataURL(f); }); IMP = { file:f.name, data }; $('#impOut').innerHTML = loading; $('#impGo').innerHTML = '';
+    const d = await send('emp.import', IMP, { keep:1 }), out = $('#impOut'); if(!out) return; if(!d){ out.innerHTML = ''; return; }
+    out.innerHTML = (d.errors.length ? `<div class="note err"><b>${d.errors.length} row(s) need a correction.</b> Correct the sheet and select it again. Nothing was saved.</div><div class="tw plain" style="margin-top:8px"><table><thead><tr><th>Row</th><th>Employee</th><th>Problem</th></tr></thead><tbody>${d.errors.map(r => `<tr><td>${r.row}</td><td>${esc(r.name)}</td><td>${esc(r.error)}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="note good"><b>${d.rows.length} employee(s) are ready to import.</b> Nothing is saved yet.</div>`) + (d.rows.length ? `<div class="tw plain" style="margin-top:8px"><table><thead><tr><th>Row</th><th>Employee</th><th>Department</th><th>Designation</th><th>Note</th></tr></thead><tbody>${d.rows.map(r => `<tr><td>${r.row}</td><td>${esc(r.name)}</td><td>${esc(r.dept)}</td><td>${esc(r.desig)}</td><td>${esc(r.warn)||'—'}</td></tr>`).join('')}</tbody></table></div>` : '');
+    if(!d.errors.length) $('#impGo').innerHTML = btn('Import '+d.rows.length+' Employee(s)','impSave',null,'ok'); },
+  impSave(){ send('emp.import', Object.assign({ commit:true }, IMP), { then:() => go('emp-master') }); }
+});
+let IMP = null;
+V['emp-profiles'] = { t:'Employee Profiles', r(){ return `<div class="tb"><input type="search" id="pfq" placeholder="Search by name, department or designation" aria-label="Search profiles" style="width:320px"></div><div class="kg" id="pgrid" style="grid-template-columns:repeat(auto-fill,minmax(230px,1fr))">` +
+  scope().map(e => `<button class="k" style="flex-direction:row;gap:11px;align-items:center;border-left-width:1px" data-go="emp-profile" data-p="${J({id:e.id})}" data-s="${esc((e.name+' '+e.dept+' '+e.desig).toLowerCase())}"><span class="av">${ini(e.name)}</span><span><span class="tt" style="font-weight:700;display:block">${esc(e.name)}</span><span class="s">${esc(e.desig)}</span><span class="s" style="display:block">${esc(e.dept)}</span></span></button>`).join('') + '</div>'; } };
+document.addEventListener('input', ev => { if(ev.target.id==='pfq'){ const q = ev.target.value.toLowerCase(); document.querySelectorAll('#pgrid [data-s]').forEach(b => b.style.display = b.dataset.s.includes(q) ? '' : 'none'); } });
+V['emp-org'] = { t:'Organization Structure', d:'Built from the Reporting Manager field in the Employee Master. It also decides who sees a team and who approves.', r(){
+  const node = e => { const r = reports(e.id); return `<li><span class="nd"><span class="av">${ini(e.name)}</span><span>${EN(e.id)}<br><span class="ss">${esc(e.desig)}${r.length?' · '+r.length+' direct report'+(r.length>1?'s':''):''}</span></span></span>${r.length ? '<ul>'+r.map(node).join('')+'</ul>' : ''}</li>`; };
+  const roots = is('DHF') ? D.emp.filter(e => isActive(e) && !isActive(Object.assign({status:'Relieved'}, EMP[e.mgr]))) : [me()]; return card('', `<ul class="tree">${roots.map(node).join('')}</ul>`); } };
+const SENS = [['pan','PAN'],['uan','UAN'],['pf_no','PF Number'],['esic','ESIC'],['bank_name','Bank Name'],['bank_account','Account Number'],['ifsc','IFSC']];
+const PT = [['ov','Overview'],['pers','Personal Information'],['hist','Employment History'],['att','Attendance'],['lv','Leave'],['sal','Salary'],['req','Requests & Approvals'],['aud','Audit History']];
+const restricted = what => `<div class="card empty"><b>Restricted Information</b>${what} is visible only to authorized users.</div>`;
+let MASK = {};
+V['emp-profile'] = { g:'Employees', roles:'E', t:p => E(p.id || D.me).name, r(p){
+  const e = E(p.id || D.me), id = e.id, own = id===D.me, tab = p.tab || 'ov'; if(!e.in) return restricted('This employee profile');
+  const pay = can('pay') || own, pers = can('personal') || own, sens = can('sensitive') || own, b = bal(id), m = thisMonth(), dec = Object.values(ATT).filter(r => r.e===id && r.d.startsWith(m)), wd = dec.filter(r => !OFFDAY.includes(r.st)), sh = myShift(id);
+  const head = `<div class="card" style="margin-bottom:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><span class="av lg">${ini(e.name)}</span><div><div class="pname">${esc(e.name)}</div><div class="sm mut">${e.id} · ${esc(e.desig)} · ${esc(e.dept)}</div></div><div class="ha">${pill(e.status)} ${e.mgr?'<span class="sm mut">Reports to '+EN(e.mgr)+'</span>':''} ${can('empEdit')?btn('Edit Employee','empForm',id,'s'):''}</div></div>`;
+  const go2 = t => ({ go:'emp-profile', p:{ id, tab:t } }); let h = '';
+  if(tab==='ov') h = kpis([ Object.assign({l:'Attendance This Month',v:wd.length?Math.round(wd.filter(r=>r.st!=='Absent').length/wd.length*100)+'%':'—',c:'grn'}, go2('att')), Object.assign({l:'Late Arrivals This Month',v:dec.filter(r=>r.late>0).length,c:'amb'}, go2('att')), Object.assign({l:'Working-Hour Shortfalls',v:assess(id,m).count,s:mLabel(m),c:'org'}, go2('att')), {l:'Available Leave Balance',v:b.avail,c:'blu',act:'ledger',arg:id} ]) +
+    card('Employment And Organization', kv([['Employee ID', e.id],['Department', esc(e.dept)],['Designation', esc(e.desig)],['Branch', esc(e.branch||'—')],['Reporting Manager', EN(e.mgr)],['Joining Date', fmtD(e.doj)],['Employment Type', e.type],['Employment Status', pill(e.status)],
+      e.status==='Probation' ? ['Probation Ends', fmtD(probEnd(e))] : e.confirm_on ? ['Confirmed On', fmtD(e.confirm_on)] : null, e.lwd?['Last Working Date', fmtD(e.lwd)]:null,['Tenure', tenure(e)],['Official Email ID', esc(e.email||'—')],['Contact Number', esc(e.phone||'—')],['Biometric ID', e.bio?esc(e.bio):pill('Not Set','red')],['Shift', `${esc(sh.name)} (${tm(sh.start)} to ${tm(sh.end)})`]]));
+  else if(tab==='pers'){ if(!pers && !sens) h = restricted('Personal, statutory and banking information'); else {
+    if(sens && !MASK[id]){ MASK[id] = {}; api('masked?id='+encodeURIComponent(id)).then(r => { MASK[id] = r; render(); }).catch(() => {}); }
+    const M = MASK[id] || {}, F = k => { const s = SENS.find(s => s[0]===k); return [s[1], M[k] ? `<span class="num">${esc(M[k])}</span> ${k==='bank_name'?'':btn('Reveal','reveal',[id,k,s[1]],'s sec')}` : 'Not recorded']; }, ed = can('sensEdit') ? btn('Edit','sensForm',id,'s sec') : '';
+    h = `<div class="g g2">${pers ? card('Personal Information', kv([['Date of Birth', fmtD(e.dob)],['Contact Number', esc(e.phone||'—')],['Personal Email', esc(e.personal_email||'—')]])) + card('Emergency Contact', kv([['Contact Name', esc(e.emg_name||'—')],['Relationship', esc(e.emg_rel||'—')],['Contact Number', esc(e.emg_phone||'—')]])) : ''}
+     ${sens ? card('Statutory Information', kv(['pan','uan','pf_no','esic'].map(F)), ed) + card('Banking Information', kv(['bank_name','bank_account','ifsc'].map(F)), ed) : ''}</div>${sens?'<div class="note">Statutory and banking fields are encrypted in the database and masked on screen. Every reveal is logged.</div>':''}`; } }
+  else if(tab==='hist'){ const ev = D.history.filter(x => x.e===id).map(x => [x.eff, x.kind, x.detail]).concat((pay && e.pay || []).filter(x => x[1]!=='Joining salary').map(x => [x[0], 'Salary Revision', x[1]+' · '+inr(x[2])])).sort((a,b)=>a[0]<b[0]?1:-1);
+    h = card('Employment History', ev.length ? '<div class="tl">' + ev.map(x => `<div class="ev"><div class="tt" style="font-weight:600">${esc(x[1])} · ${fmtD(x[0])}</div><div class="sm mut">${esc(x[2])}</div></div>`).join('') + '</div>' : '<div class="empty">No history recorded.</div>'); }
+  else if(tab==='att') h = !e.bio ? '<div class="card empty"><b>No Biometric ID</b>Attendance starts when the device number is on the employee record.</div>' : `<div class="g g21">${card('Attendance Calendar <small>'+mLabel(m)+'</small>', calView(id, m), lnk('Open Full Calendar', is('DHFM')?'att-cal':'ws-att', {id}))}<div class="stack">${card('Weekly Hours', weekTable(id, m))}${card('Working-Hour Shortfalls', shortTable(id, m))}</div></div>`;
+  else if(tab==='lv') h = kpis([['Opening Leave Balance',b.open,'gry'],['Earned Leave Credited',b.credited,'grn'],['Leaves Availed',b.availed,'org'],['Available Leave Balance',b.avail,'blu']].map(x => ({ l:x[0], v:x[1], c:x[2], act:'ledger', arg:id }))) + tbl('plv', lvCols().filter(c => c.k!=='name'), D.leaves.filter(l => l.e===id), { row:l=>({act:'lvOpen',arg:l.id}), bare:1, empty:'No Leave Applications' });
+  else if(tab==='sal') h = !pay ? restricted('Compensation') : card('Salary Revision History', e.pay && e.pay.length ? `<div class="tw plain"><table><thead><tr><th>Effective From</th><th>Change</th><th class="num">Annual CTC</th><th class="num">Monthly Gross</th><th>Recorded By</th></tr></thead><tbody>${e.pay.slice().reverse().map(x => `<tr><td class="nw">${fmtD(x[0])}</td><td>${esc(x[1])}</td><td class="num">${inr(x[2])}</td><td class="num">${inr(x[2]/12)}</td><td>${esc(x[3])}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><b>No Salary Recorded</b>Hourly deductions show hours only until a salary is recorded.</div>', can('salaryEdit') ? btn('Record Salary','salForm',id,'s') : '');
+  else if(tab==='req'){ const rows = D.leaves.filter(l => l.e===id).map(l => ({ id:l.id, type:'Leave Application', det:ltName(l.type)+' · '+fmtD(l.d1), on:l.on, appr:E(l.approver).name, status:l.status, act:'lvOpen' })).concat(D.regs.filter(r => r.e===id).map(r => ({ id:r.id, type:'Attendance Regularization', det:r.kind+' · '+fmtD(r.d), on:r.on, appr:E(r.approver).name, status:r.status, act:'regOpen' })));
+    h = tbl('preq', reqCols(), rows, { row:r=>({act:r.act,arg:r.id}), bare:1, empty:'No Requests' }); }
+  else if(tab==='aud') h = !is('DH') ? restricted('Audit history') : tbl('paud', audCols(), D.audit.filter(a => a.e===id), { bare:1, empty:'No Audit Entries For This Employee' });
+  return head + tabs(PT, tab, { id }) + h;
+} };
+const audCols = () => [ {k:'at',t:'Date And Time',nw:1,f:r=>fmtT(r.at),v:r=>r.at}, {k:'by',t:'User'}, {k:'act',t:'Action'}, {k:'rec',t:'Record'}, {k:'was',t:'Before'}, {k:'now',t:'After'} ];

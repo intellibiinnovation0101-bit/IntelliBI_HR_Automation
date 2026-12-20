@@ -23,11 +23,17 @@ python hr_data_collection\pyAttendanceSqlLoad.py --dry-run
 
 Setup, configuration and scheduling: [`docs/hr_data_collection/pyAttendanceSqlLoad.md`](docs/hr_data_collection/pyAttendanceSqlLoad.md).
 
+## HRIntel web application
+
+Double-click **`Start HRIntel Demo.bat`** for sample data or **`Start HRIntel.bat`** for company data.
+Guide: [`docs/hrintel_app/run.md`](docs/hrintel_app/run.md).
+
 ## Folder structure
 
 ```
 IntelliBI_HR_Automation/
 ├── hr_data_collection/   pySqlDiscover.py, pyAttendanceSqlLoad.py
+├── hrintel_app/          run.py, hrintel/ (server), web/ (screens)
 ├── common/               paths, _bootstrap, config_loader, logging_utils,
 │                         sql_source (SQL Server, read-only), drive_sink (Drive/Sheets + CSV dry run),
 │                         attendance_loader (full / incremental / snapshot engine)
