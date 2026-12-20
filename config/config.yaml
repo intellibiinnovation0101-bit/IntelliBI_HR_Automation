@@ -1,0 +1,47 @@
+# =============================================================================
+#  IntelliBI HR Automation — central configuration  (config/config.yaml)
+#  Secrets never go here: passwords and keys live in credentials/ (git-ignored).
+#  Any value can be overridden for one run by its environment variable.
+# =============================================================================
+
+network:
+  force_ipv4: true                      # same fix as Sales/Ops (httplib2 + dead IPv6 routes)
+
+google:
+  service_account_file: service_account.json   # in credentials/
+
+# --- Google Drive: the HR output folder ---------------------------------------
+google_drive:
+  root_folder_id: 1gtCQH55bcfSO6PZT0Qshnte1X4np76rO
+  # A service account has no Drive storage of its own, so it cannot create files
+  # in a normal (My Drive) folder. Either put the account that owns the folder
+  # here (needs domain-wide delegation for the drive + spreadsheets scopes, as
+  # OperationsIntel does), or make the root folder part of a Shared Drive.
+  impersonate: ""
+  # created under the root on every run when missing (found by name afterwards)
+  standard_folders:
+    - ["01 Raw Data", "SQL Server Attendance"]
+    - ["02 Consolidated"]
+    - ["03 Reports"]
+    - ["04 Exports"]
+    - ["05 Backups"]
+    - ["06 Logs"]
+  raw_folder_path: ["01 Raw Data", "SQL Server Attendance"]   # where the attendance tables are written
+  log_folder_path: ["06 Logs"]
+  run_log_name: HR Attendance Load Log
+  write_chunk_rows: 5000                # rows per Sheets append call
+
+# --- the local attendance database -------------------------------------------
+sql_server:
+  server: DESKTOP-DDRV645               # or localhost, or DESKTOP-DDRV645\INSTANCE for a named instance
+  port: ""                              # only for a non-default TCP port
+  database: ""                          # run hr_data_collection/pySqlDiscover.py to list them, then fill this
+  auth: sql                             # sql  (username/password from credentials/sql_server.json)
+                                        # windows (the Windows account running the script; no password)
+  odbc_driver: ""                       # "" = best installed (ODBC Driver 17/18, Native Client, "SQL Server")
+  fetch_size: 5000
+  login_timeout: 30
+  query_timeout: 0                      # seconds, 0 = no limit
+
+attendance:
+  sources_file: attendance_sources.json # in config/
