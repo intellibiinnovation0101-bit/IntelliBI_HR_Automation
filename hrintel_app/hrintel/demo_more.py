@@ -47,6 +47,7 @@ def fill(c, keys, cfg, who) -> None:  # noqa: C901 — one long story, told in o
     for tid, name, mode in c.execute(select(doc_template.c.id, doc_template.c.name, doc_template.c.mode)).all():
         if mode == "letter":
             text = c.execute(select(doc_version.c.text).where(doc_version.c.tpl == tid)).scalar()
+            c.execute(update(doc_version).where(doc_version.c.tpl == tid).values(at=clock.stamp()))
             do(2, "tpl.save", id=tid, text=text, reason="Checked against the existing letters")
             decide("template", str(last(doc_version)))
     april = f"{int(today[:4]) - (today[5:] < '05-01')}-04-01"

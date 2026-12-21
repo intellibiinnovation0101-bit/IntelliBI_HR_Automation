@@ -59,7 +59,7 @@ const RV = k => D.rv[k];
 const ltName = c => (D.leaveTypes.find(t => t.code===c)||{name:c}).name;
 const shiftAt = (code,d) => { const a = D.shifts.filter(s => s.code===code && /Active|Superseded/.test(s.status)); return a.filter(s => s.eff<=d && (!s.till || s.till>=d)).pop() || a[0] || { name:code, start:null, end:null }; };
 const myShift = id => shiftAt(D.myShift[id]||'GEN', TODAY);
-const probEnd = e => addD(addM(e.doj, RV('probMonths')), -1);
+const probEnd = e => (D.probEnds||{})[e.id] || addD(addM(e.doj, RV('probMonths')), -1);
 const tenure = e => { const a = pd(e.doj), b = pd(!isActive(e) && e.lwd ? e.lwd : TODAY), m = Math.max(0, (b.getFullYear()-a.getFullYear())*12 + b.getMonth()-a.getMonth() - (b.getDate()<a.getDate()?1:0)); return (m>=12 ? Math.floor(m/12)+' y ' : '')+(m%12)+' m'; };
 
 const S = { route:'', p:{}, hist:[], collapsed:false, open:{} };
@@ -96,15 +96,25 @@ const form = () => { const v = {}; document.querySelectorAll('#ov [id^="f_"]').f
 /* ---------- navigation definition (menu visibility comes from the role; the route guard repeats the check) ---------- */
 const NAV = [
  ['dash','Dashboard','dash',[['dash-hr','HR Overview','DHFM'],['dash-att','Attendance Overview','DHFM']]],
- ['ws','My Workspace','user',[['ws-home','My Dashboard','E'],['ws-att','My Attendance','E'],['ws-leave','My Leaves','E'],['ws-docs','Company Policies','E'],['ws-req','My Requests','E']]],
+ ['ws','My Workspace','user',[['ws-home','My Dashboard','E'],['ws-att','My Attendance','E'],['ws-leave','My Leaves','E'],['ws-docs','My Documents','E'],['ws-req','My Requests','E'],['ws-perf','My Performance','E'],['ws-iv','My Interviews And Sessions','E',() => D.ivs.some(i => i.by_id===D.me) || D.sess.some(s => s.by_id===D.me)]]],
  ['tasks','My Tasks','task',[['tasks','Pending Actions','E'],['tasks-appr','Pending Approvals','DHFMS']]],
  ['emp','Employees','users',[['emp-master','Employee Master','DHFM'],['emp-profiles','Employee Profiles','DHFM'],['emp-org','Organization Structure','DHFM']]],
  ['att','Attendance','clock',[['att-daily','Daily Attendance','DHFM'],['att-monthly','Monthly Attendance','DHFM'],['att-cal','Attendance Calendar','DHFM'],['att-reg','Regularization','DHFM']]],
  ['lv','Leave Management','cal',[['lv-apps','Leave Applications','DHFM'],['lv-bal','Leave Balances','DHFM'],['lv-hist','Leave History','DHFM'],['lv-hol','Annual Holiday Calendar','E']]],
- ['cfg','Configuration','gear',[['cfg-pol','HR Policies','DHFS'],['cfg-rules','Rules','DHFS']]],
+ ['ta','Talent Acquisition','find',[['ta-req','Job Requisitions','DHM'],['ta-cand','Candidates','DHM'],['ta-iv','Interviews','DHM'],['ta-offer','Offers','DH']]],
+ ['onb','Onboarding','inn',[['onb-join','New Joiners','DHFMS'],['onb-docs','Document Verification','DH'],['onb-ind','Induction','DH'],['onb-kt','KT','DHM']]],
+ ['off','Offboarding','out',[['off-res','Resignations','DHM'],['off-exit','Exit Formalities','DHSFM'],['off-fnf','Full & Final Settlement','DHF']]],
+ ['pay','Payroll & Finance','pay',[['pay-run','Salary Processing','DHF'],['pay-inc','Incentives','DHF'],['pay-slip','Salary Slips','DHF'],['pay-tax','Tax Documents','DHF']]],
+ ['doc','Employee Documents','doc',[['doc-gen','Document Generation','DHF'],['doc-repo','Document Repository','DHF']]],
+ ['pf','Performance Management','star',[['pf-q','Quarterly Reviews','DHM'],['pf-a','Annual Reviews','DHM'],['pf-fb','Feedback','DHM'],['pf-pip','PIP','DHM']]],
+ ['mi','Management Intelligence','chart',[['mi-dir','Director Dashboard','D'],['mi-hr','HR Analytics','DH']]],
+ ['rep','Reports','rep',[['rep','Reports','DHFM']]],
+ ['ql','Quick Links','link',[['ql','Quick Links','DHMS']]],
+ ['cfg','Configuration','gear',[['cfg-pol','HR Policies','DHFS'],['cfg-rules','Rules','DHFS'],['cfg-tpl','Templates','DHS'],['cfg-wf','Approval Workflows','DHS']]],
  ['adm','Administration','shield',[['adm-users','Users','S'],['adm-access','Roles And Access','SD'],['adm-audit','Audit Logs','SDH'],['adm-notif','Notifications','DH'],['adm-integ','Integration Status','SD']]]
 ];
 const V = {};                                             // route registry, filled by the screens files
+const seen = c => is(c[2]) && (!c[3] || c[3]());            // role, and for a few pages whether there is anything to show
 const routeInfo = r => { for(const g of NAV) for(const c of g[3]) if(c[0]===r) return { g, c }; return null; };
 
 function buildNav(){
@@ -112,7 +122,7 @@ function buildNav(){
   let h = `<div class="nav-in"><button class="navi tog" data-act="navToggle" title="Collapse or expand the menu">${ic('tog')}<span class="lbl">Collapse Menu</span></button>`;
   {
     const open = taskList().filter(t => !t.done).length;
-    h += '<ul>' + NAV.map(g => { const kids = g[3].filter(c => is(c[2])); if(!kids.length) return '';
+    h += '<ul>' + NAV.map(g => { const kids = g[3].filter(seen); if(!kids.length) return '';
       const act = kids.some(c => c[0]===S.route) || (S.route==='emp-profile' && g[0]==='emp');
       return `<li class="grp ${S.open[g[0]]||act?'open':''}"><button class="navi ${act?'active':''}" data-act="grp" data-arg="${J(g[0])}" title="${esc(g[1])}">${ic(g[2])}<span class="lbl">${g[1]}</span>${g[0]==='tasks'&&open?`<span class="nb">${open}</span>`:''}${ic('chev','chev')}</button>
         <ul class="sub">${kids.map(c => `<li><a class="sn ${S.route===c[0]?'active':''}" data-go="${c[0]}">${c[1]}</a></li>`).join('')}</ul></li>`; }).join('') + '</ul>';
@@ -141,16 +151,16 @@ function render(){
   let body;
   if(!allowed) body = `<div class="card empty"><b>Access Restricted</b>Your role does not include this page.<br><br><button class="b" data-go="${firstRoute()}">Go To My Home Page</button></div>`;
   else { try { body = v.r(S.p); } catch(e){ console.error(e); body = `<div class="card empty"><b>This page could not be loaded</b>${esc(e.message)}<br><br><button class="b" data-act="reload">Try Again</button></div>`; } }
-  const sib = ri ? ri.g[3].filter(c => is(c[2])) : [];
+  const sib = ri ? ri.g[3].filter(seen) : [];
   const subnav = sib.length > 1 ? `<div class="subnav">${sib.map(c => `<a class="${c[0]===S.route?'on':''}" data-go="${c[0]}">${c[1]}</a>`).join('')}</div>` : '';
   m.innerHTML = `<div>${subnav}<div class="hd"><div><div class="bc">${crumb}${crumb?' › ':''}${esc(title)}</div><h2>${esc(title)}</h2></div><div class="ha">${allowed && v.act ? v.act(S.p) : ''}${back}</div></div>${v.d && allowed ? `<p class="desc">${v.d}</p>`:''}${body}</div>`;
   document.title = title + ' · HRIntel';
   if(allowed && S.p.open && v.open){ const id = S.p.open; S.p = Object.assign({}, S.p); delete S.p.open; v.open(id); }
 }
 /* ---------- small components ---------- */
-const PILL = [[/^(approved|active|present|published|signed|accepted|verified|completed|connected|joined|settled|paid|ready|done|on time|selected|offboarding completed)/i,'grn'],
- [/^(pending|draft|due|feedback pending|in progress|under review|probation|notice|test mode|scheduled for|awaiting|requested|waived|late)/i,'amb'],
- [/^(rejected|absent|overdue|declined|cancelled|expired|action needed|missing|error|unsuccessful|fine|formal warning|performance concern|high)/i,'red'],
+const PILL = [[/^(approved|active|present|published|signed|accepted|verified|completed|connected|joined|settled|paid|ready|done|on time|selected|offboarding completed|successfully completed)/i,'grn'],
+ [/^(pending|draft|due|feedback pending|in progress|under review|probation|notice|test mode|scheduled for|awaiting|requested|waived|late|calculated|generated|submitted|extended|exit formalities|on hold|to be calculated)/i,'amb'],
+ [/^(rejected|absent|overdue|declined|cancelled|expired|action needed|missing|error|unsuccessful|fine|formal warning|performance concern|high|discrepancy|possible duplicate)/i,'red'],
  [/^(upcoming|scheduled|sent|offer|interview|shortlisted|screening|application|background|rescheduled|on leave|medium|hourly|appreciation|positive)/i,'blu'],
  [/^(half|early|returned|cancellation|improvement|coaching|restricted)/i,'org'],[/^(holiday|employee response)/i,'teal']];
 const pill = (t, c) => { if(t==null || t==='') return '—'; if(!c){ c = 'gry'; for(const [re,k] of PILL) if(re.test(t)){ c = k; break; } } return `<span class="pill p-${c}">${esc(t)}</span>`; };
@@ -163,7 +173,7 @@ const card = (title, body, right='') => `<div class="card">${title ? `<div class
 const steps = (list, cur) => '<div class="steps">' + list.map((s,i) => `<span class="stp ${i<cur?'dn':i===cur?'cu':''}"><i>${i<cur?'✓':i+1}</i>${s}</span>`).join('') + '</div>';
 const flow = a => '<div class="flow">' + a.map(s => { const [t,d,c] = s.split('|'); return `<div class="fs ${c||''}"><b>${t}</b><span>${d||''}</span></div>`; }).join('') + '</div>';
 const tabs = (list, cur, extra={}) => '<div class="tabs">' + list.map(t => `<button class="${t[0]===cur?'on':''}" data-go="${S.route}" data-p="${J(Object.assign({}, S.p, extra, { tab:t[0] }))}">${t[1]}</button>`).join('') + '</div>';
-const hbar = (items, max) => { max = max || Math.max(1, ...items.map(i => i.v)); return '<div class="hb">' + items.map(i => `<div class="hbr" ${i.go?`data-go="${i.go}" data-p="${J(i.p||{})}"`:''}><span class="bl">${esc(i.l)}</span><span class="bt"><i style="width:${Math.max(2,Math.round(i.v/max*100))}%;${i.c?`background:${i.c}`:''}"></i></span><span class="bv">${i.t ?? i.v}</span></div>`).join('') + '</div>'; };
+const hbar = (items, max) => { max = max || Math.max(1, ...items.map(i => i.v)); return '<div class="hb">' + items.map(i => `<div class="hbr" ${i.go?`data-go="${i.go}" data-p="${J(i.p||{})}"`:''}><span class="bl">${esc(i.l)}</span><span class="bt"><i style="width:${i.v>0?Math.max(2,Math.round(i.v/max*100)):0}%;${i.c?`background:${i.c}`:''}"></i></span><span class="bv">${i.t ?? i.v}</span></div>`).join('') + '</div>'; };
 function vcol(items, o={}){                                 // column chart; every column is clickable
   const W = o.w || 560, H = o.w ? 190 : 170, pl = 30, pb = 22, pt = 12, max = Math.max(1, ...items.map(i => i.v)), top = Math.ceil(max/ (o.step||2)) * (o.step||2), bw = (W-pl-8)/items.length;
   const y = v => pt + (H-pt-pb) * (1 - v/top);
@@ -241,7 +251,7 @@ const A = {
     const csv = '\uFEFF' + [cols.map(c => safe(c.t))].concat(rows.map(r => cols.map(c => safe(text(c,r))))).map(r => r.join(',')).join('\r\n');
     const a = document.createElement('a'), page = document.title.split(' · ')[0]; a.href = URL.createObjectURL(new Blob([csv], { type:'text/csv' })); a.download = `HRIntel ${page} ${TODAY}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     send('export.log', { page, rows:rows.length }, { keep:1 }); },
-  askOk(){ if(!ASK) return; let reason = ''; if(ASK.o.reason){ reason = val('askReason'); if(!reason){ $('#askErr').textContent = 'Enter a reason to continue.'; return; } } const cb = ASK.cb; ASK = null; closeOv(); cb(reason); }
+  askOk(){ if(!ASK) return; let reason = ''; if(ASK.o.reason){ reason = val('askReason'); if(!reason){ $('#askErr').textContent = 'Enter a reason to continue.'; return; } } const cb = ASK.cb, extra = form(); ASK = null; closeOv(); cb(reason, extra); }
 };
 document.addEventListener('click', ev => {
   const el = ev.target.closest('[data-act],[data-go]'); if(!el) return;

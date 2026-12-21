@@ -194,7 +194,7 @@ def sess_save(x: Ctx, d: dict):
     if not case and not e:
         raise Refuse("Select the employee.", "who")
     dept, mgr = (case or e)["dept"], (case or e)["mgr"]
-    if not (x.can["hire"] or kind == SESSIONS[-1] and (x.id == mgr or "Department Head" in x.roles and x.me["dept"] == dept or who in x.scope and "M" in x.letters)):
+    if not (x.can["hire"] or kind == SESSIONS[-1] and (x.can["decideAll"] or x.id == mgr or "Department Head" in x.roles and x.me["dept"] == dept or who in x.scope and "M" in x.letters)):
         raise Forbidden("Your role does not include scheduling this session.")
     by, on, at = x.people.get(str(d.get("by_id") or "")), date(d, "on", "the date"), minutes(d, "at")
     if not by or by["status"] == "Relieved":

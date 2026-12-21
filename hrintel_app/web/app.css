@@ -228,3 +228,10 @@ svg.ch{width:100%;height:auto;display:block}svg.ch text{font:11px Inter,"Segoe U
 .mgw td{padding:4px 3px;text-align:center}.mgw td:first-child{text-align:left;padding:6px 10px;white-space:nowrap}.mgw th{padding:8px 4px;text-align:center}.mgw th:first-child{text-align:left;padding:8px 10px}.mgw td.num,.mgw th.num{padding:4px 8px}
 .mb>*{flex-shrink:0}
 .g>.stack{align-self:start}.stack>.card{flex:none}
+
+/* module screens */
+.kg.pipe{grid-template-columns:repeat(5,minmax(0,1fr))}
+.sc{display:flex;flex-direction:column;gap:6px}
+.scr{min-height:32px}
+@media(max-width:860px){.kg.pipe{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.card>.sech{margin:12px 0 8px}
