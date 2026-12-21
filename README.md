@@ -7,7 +7,7 @@ to another machine, configured once and scheduled without editing source paths.
 ```
 Layer 1  hr_data_collection   SQL Server attendance  ->  Google Drive (full first time, then incremental)
 Layer 2  (next)               consolidate attendance + employee master
-Layer 3  (next)               attendance / leave reports, HRIntel web app
+Layer 3  (built)              attendance / leave reports, HRIntel web app
 ```
 
 ## Quick start
