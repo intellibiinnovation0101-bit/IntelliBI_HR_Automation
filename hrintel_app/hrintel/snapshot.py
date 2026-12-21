@@ -3,12 +3,12 @@ from __future__ import annotations
 
 from sqlalchemy import func, select
 
-from . import clock
+from . import clock, modules, onboarding
 from .access import CAPS, ROLES, Ctx
 from .attendance import Shifts, coverage, get_setting, unmapped
 from .rules import Rules, text_of
 from .schema import (app_user, attendance_day, audit_log, employee_history, employee_salary, holiday, holiday_cal,
-                     leave_app, leave_type, notification, policy_ack, raw_punch, regularization, rule, rule_version,
+                     leave_app, leave_type, notification, policy_ack, probation_review, raw_punch, regularization, rule, rule_version,
                      shift, shift_alloc, sync_run)
 from .service import balances, month
 
@@ -61,11 +61,8 @@ def _rules(x: Ctx) -> list:
     return out
 
 
-def _tasks(x: Ctx, leaves, regs, rules, shifts, cals, ack) -> list:
-    out, today = [], clock.today()
-
-    def add(i, kind, typ, title, on, due, go, p, done=False, move=False):
-        out.append(dict(id=i, kind=kind, type=typ, title=title, on=on, due=due, go=go, p=p, done=done, move=move))
+def _tasks(x: Ctx, add, leaves, regs, rules, shifts, cals, ack, ends) -> None:
+    today = clock.today()
     for rows, typ, go in ((leaves, "Leave Approval", "lv-apps"), (regs, "Attendance Regularization", "att-reg")):
         for r in rows:
             live = r["status"] in OPEN
@@ -92,13 +89,12 @@ def _tasks(x: Ctx, leaves, regs, rules, shifts, cals, ack) -> list:
     if not ack:
         on = max(x.me["created_at"][:10] or today, x.me["doj"] or "")
         add("T-ACK", "action", "Policy Acknowledgement", "Attendance and Working Hours Policy", on, clock.add_days(on, 7), "ws-docs", {})
-    R = Rules(x.c)
+    asked = {e for e, in x.c.execute(select(probation_review.c.emp_id).where(probation_review.c.status == "Pending Approval"))}
     for e in x.people.values():
-        if e["status"] == "Probation" and e["id"] != x.id and (e["mgr"] == x.id or x.can["decideAll"]):
-            end = clock.add_days(clock.add_months(e["doj"], int(R.value("probMonths", today, e))), -1)
+        if e["status"] == "Probation" and e["id"] not in asked | {x.id} and (e["mgr"] == x.id or x.can["decideAll"]):
+            end = ends.get(e["id"], "9999")
             if end <= clock.add_days(today, 30):
-                add("T-PRB" + e["id"], "action", "Probation Review", f"{e['name']} · probation ends {end}", clock.add_days(end, -30), end, "emp-profile", {"id": e["id"]})
-    return out
+                add("T-PRB" + e["id"], "action", "Probation Review", f"{e['name']} · probation ends {end}", clock.add_days(end, -30), end, "onb-join", {"tab": "prob"})
 
 
 def build(x: Ctx) -> dict:
@@ -120,6 +116,12 @@ def build(x: Ctx) -> dict:
         months.append(m)
         m = clock.add_months(m + "-01", -1)[:7]
     hist = c.execute(select(employee_history).order_by(employee_history.c.eff.desc(), employee_history.c.id.desc())).mappings()
+    ends, tasks = onboarding.prob_ends(c, Rules(c), x.people), []
+
+    def add(i, kind, typ, title, on, due, go, p, done=False, move=False):
+        tasks.append(dict(id=i, kind=kind, type=typ, title=title, on=on, due=due, go=go, p=p, done=done, move=move))
+    _tasks(x, add, leaves, regs, rules, shifts, cals, ack, ends)
+    more = modules.snap(x, add)
     out = dict(
         today=today, me=x.id, letters=x.letters, roles=sorted(x.roles), can=x.can, scope=sorted(x.scope), emp=_employees(x),
         cfg=dict(time12=bool(get_setting(c, "time12")), emailMode=x.cfg.get("email_mode", "log"), demo=bool(x.cfg.get("demo"))), rv=v,
@@ -132,7 +134,8 @@ def build(x: Ctx) -> dict:
         history=[dict(e=h["emp_id"], eff=h["eff"], kind=h["kind"], detail=h["detail"]) for h in hist if h["emp_id"] in x.scope],
         months=months or [today[:7]], data=[month(x, k) for k in (months or [today[:7]])[:MONTHS]], coverage=coverage(c),
         hasPunches=bool(c.execute(select(raw_punch.c.id).limit(1)).first()),
-        rules=rules if wide or "S" in x.letters else [], tasks=_tasks(x, leaves, regs, rules, shifts, cals, ack), ack=ack, roleList=ROLES)
+        rules=rules if wide or "S" in x.letters else [], tasks=tasks + more.pop("steps"), ack=ack, roleList=ROLES,
+        probEnds={e: d for e, d in ends.items() if e in x.scope and x.people[e]["status"] == "Probation"}, **more)
     if x.can["bioMap"]:
         out["unmapped"] = unmapped(c)
     if x.can["audit"]:                                    # a Super Admin sees technical entries, not HR records

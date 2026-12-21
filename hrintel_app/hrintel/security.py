@@ -82,6 +82,12 @@ class Keys:
     def decrypt(self, text: str) -> str:
         return self._fernet.decrypt(text.encode()).decode() if text else ""
 
+    def encrypt_bytes(self, data: bytes) -> bytes:
+        return self._fernet.encrypt(data)
+
+    def decrypt_bytes(self, data: bytes) -> bytes:
+        return self._fernet.decrypt(data)
+
     # ── session cookie: emp id, issue time and expiry, signed ───────────────
     def _sign(self, body: str) -> str:
         return base64.urlsafe_b64encode(hmac.new(self.session.encode(), body.encode(), hashlib.sha256).digest()).decode().rstrip("=")

@@ -9,7 +9,7 @@ import random
 
 from sqlalchemy import insert, select, update
 
-from . import clock, importer, notify, seed, service
+from . import clock, demo_more, importer, notify, service
 from .access import Ctx, Refuse
 from .attendance import holidays, process, put_setting
 from .schema import app_user, employee, employee_history, employee_salary, holiday, holiday_cal, leave_app, regularization
@@ -62,7 +62,6 @@ def _as(c, n: int, keys, cfg) -> Ctx:
 
 
 def build(c, keys, cfg: dict) -> None:
-    seed.run(c)
     rnd, today = random.Random(7), clock.today()
     year, first = int(today[:4]), clock.add_months(today, -2)[:7] + "-01"
     for n, name, dept, desig, mgr, doj, typ, st, ctc, _ in PEOPLE:
@@ -148,6 +147,7 @@ def build(c, keys, cfg: dict) -> None:
     hr = _as(c, 2, keys, cfg)
     service.rule_propose(hr, dict(id="R-ATT-001", num=15, eff=clock.add_months(today, 1)[:7] + "-01", reason="Traffic at the Wakad junction"))
     service.sensitive_save(hr, dict(id="IBI-0008", pan="ABCDE1234F", uan="100000004321", bank_name="Sample Bank", bank_account="123456784321", ifsc="SMPL0000123"))
+    demo_more.fill(c, keys, cfg, _as)
     process(c)
     put_setting(c, "notices_from", clock.add_days(today, -6))
     notify.scan(c, cfg)

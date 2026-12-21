@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, insert, select, update
 
-from . import clock, demo, employee_import, importer, notify, seed, service, snapshot
+from . import clock, demo, documents, employee_import, importer, modules, notify, seed, service, snapshot
 from .access import Ctx, Forbidden, Refuse
 from .attendance import get_setting, process, put_setting
 from .schema import app_user, employee, open_engine
@@ -51,7 +51,10 @@ class App:
         self.cookie = "hrintel_demo" if self.demo else "hrintel"
         self.lock, self.logins, self.stop = threading.RLock(), Throttle(), threading.Event()
         with self.engine.begin() as c:
-            demo.build(c, self.keys, cfg) if self.demo else seed.run(c)
+            seed.run(c)
+            modules.seed_missing(c)
+            if self.demo:
+                demo.build(c, self.keys, cfg)
 
     def caller(self, c, request: Request) -> Ctx:
         t = self.keys.read_token(request.cookies.get(self.cookie, ""))
@@ -291,6 +294,32 @@ def create(cfg: dict, root: Path, worker: bool = True) -> FastAPI:
         return Response(employee_import.template(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": 'attachment; filename="HRIntel Employee Import.xlsx"'})
 
+    def _send(name: str, mime: str, data: bytes, down: bool) -> Response:
+        from urllib.parse import quote
+        kind = "attachment" if down or mime not in ("application/pdf", "image/png", "image/jpeg") else "inline"
+        return Response(data, media_type=mime, headers={"Content-Disposition": f"{kind}; filename*=UTF-8''{quote(name)}", "Cache-Control": "no-store"})
+
+    @app.get("/api/view/{kind}/{rec}")
+    def view(request: Request, kind: str, rec: str):
+        with h.engine.connect() as c:
+            return documents.view(h.caller(c, request), kind, rec)
+
+    @app.get("/api/pdf/{kind}/{rec}")
+    def pdf(request: Request, kind: str, rec: str):
+        with h.lock, h.engine.begin() as c:
+            x = h.caller(c, request)
+            name, data = documents.render(x, kind, rec)
+            service.audit(x, "Downloaded document", f"{rec} · {name}")
+        return _send(name, "application/pdf", data, True)
+
+    @app.get("/api/file/{fid}")
+    def file(request: Request, fid: int):
+        with h.lock, h.engine.begin() as c:
+            x = h.caller(c, request)
+            name, mime, data = documents.get_file(x, fid)
+            service.audit(x, "Opened file", name)
+        return _send(name, mime, data, False)
+
     # ── actions ─────────────────────────────────────────────────────────────
     def _answer(request, res) -> dict:
         data = res if isinstance(res, dict) else {"message": res}
@@ -315,7 +344,7 @@ def create(cfg: dict, root: Path, worker: bool = True) -> FastAPI:
             with h.lock, h.engine.connect() as c, c.begin() as tr:
                 res = employee_import.run(h.caller(c, request), d, tr)
             return _answer(request, res)
-        fn = service.ACTIONS.get(action)
+        fn = modules.ACTIONS.get(action)
         if not fn:
             raise Forbidden("Unknown action.")
         with h.lock, h.engine.begin() as c:

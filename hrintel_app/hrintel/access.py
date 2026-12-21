@@ -30,7 +30,17 @@ CAPS = {  # capability -> roles that hold it
     "holEdit": {"HR Head"}, "holApprove": {"Director"}, "bioMap": {"HR Head", "HR Executive"},
     "refresh": {"Director", "HR Head", "HR Executive", "Super Admin"}, "users": {"Super Admin"},
     "audit": {"Director", "HR Head", "Super Admin"}, "integ": {"Director", "Super Admin"},
-    "export": {"Director", "HR Head", "Finance Head"}, "notices": {"Director", "HR Head"}}
+    "export": {"Director", "HR Head", "Finance Head"}, "notices": {"Director", "HR Head"},
+    "hireAll": {"Director", "HR Head", "HR Executive"},              # every requisition, candidate and interview
+    "hire": {"HR Head", "HR Executive"}, "offer": {"HR Head"},       # an offer contains the salary
+    "verify": {"Director", "HR Head", "HR Executive"}, "exitAll": {"Director", "HR Head", "HR Executive"},
+    "itTasks": {"Super Admin"}, "finTasks": {"Finance Head", "Finance Executive"},
+    "payPrep": {"Finance Head", "Finance Executive"}, "payRun": {"Finance Head"}, "payReopen": {"Director"},
+    "incAdjust": {"Director"}, "docMake": {"Director", "HR Head", "HR Executive", "Finance Head", "Finance Executive"},
+    "restricted": {"Director", "HR Head"},                           # warning and PIP letters, performance concerns
+    "tplView": {"Director", "HR Head", "HR Executive", "Super Admin"}, "tplEdit": {"HR Head"}, "workflow": {"HR Head"},
+    "perfAll": {"Director", "HR Head"}, "perfEdit": {"HR Head"}, "mi": {"Director"},
+    "analytics": {"Director", "HR Head", "HR Executive"}, "links": {"Director", "HR Head", "Super Admin"}}
 
 
 class Refuse(Exception):

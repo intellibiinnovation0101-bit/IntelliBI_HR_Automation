@@ -71,7 +71,7 @@ def _date(v: str) -> str:
     return v                                           # reported as invalid by the employee checks
 
 
-def read(d: dict) -> list:
+def read(d: dict, columns: dict = COLUMNS, must: tuple = MUST) -> list:
     try:
         data = base64.b64decode(str(d.get("data") or ""), validate=True)
     except ValueError:
@@ -88,8 +88,8 @@ def read(d: dict) -> list:
         raise Refuse("The file could not be read. Use the template, saved as .xlsx or .csv.") from e
     if not grid:
         raise Refuse("The sheet is empty.")
-    head, known = [_text(h) for h in grid[0]], {k.lower(): v for k, v in COLUMNS.items()}
-    miss = [m for m in MUST if m.lower() not in [h.lower() for h in head]]
+    head, known = [_text(h) for h in grid[0]], {k.lower(): v for k, v in columns.items()}
+    miss = [m for m in must if m.lower() not in [h.lower() for h in head]]
     if miss:
         raise Refuse(f"Missing column(s): {', '.join(miss)}. Use the template.")
     rows = []
@@ -100,7 +100,7 @@ def read(d: dict) -> list:
                 rec[k] = _date(rec[k])
             rows.append(dict({k: v for k, v in rec.items() if v}, _row=n))
     if not rows:
-        raise Refuse("The sheet has no employees.")
+        raise Refuse("The sheet has no rows.")
     return rows
 
 

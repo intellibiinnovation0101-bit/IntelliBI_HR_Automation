@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "common"), str(ROOT / "hrintel_app")]
 from fastapi.testclient import TestClient  # noqa: E402
 
-from hrintel import clock, importer, notify, seed, service  # noqa: E402
+from hrintel import clock, importer, modules, notify, seed, service  # noqa: E402
 from hrintel.access import Ctx, Forbidden, Refuse  # noqa: E402
 from hrintel.attendance import process, unmapped  # noqa: E402
 from hrintel.engine import Shift, assess, collapse, compute_day  # noqa: E402
@@ -89,6 +89,7 @@ class World:
         self.engine, self.keys = open_engine(f"sqlite:///{(tmp / 't.db').as_posix()}"), Keys(tmp / "keys")
         with self.engine.begin() as c:
             seed.run(c)
+            modules.seed_missing(c)
             rows = [("IBI-0001", "Dir", "", "Director", "1"), ("IBI-0002", "Hr", "IBI-0001", "HR Head", "2"), ("IBI-0003", "Mgr", "IBI-0001", "", "3"),
                     ("IBI-0004", "Emp", "IBI-0003", "", "4"), ("IBI-0005", "Other", "IBI-0001", "", "5"), ("IBI-0006", "Root", "IBI-0001", "Super Admin", "6"),
                     ("IBI-0007", "Fin", "IBI-0001", "Finance Head", "7")]
@@ -105,9 +106,9 @@ class World:
         roles = c.execute(select(app_user.c.roles).where(app_user.c.emp_id == e["id"])).scalar() or ""
         return Ctx(c, e, roles.split(","), self.keys, {})
 
-    def do(self, n, action, **d):
+    def do(self, n, action, /, **d):
         with self.engine.begin() as c:
-            return service.ACTIONS[action](self.x(c, n), d)
+            return modules.ACTIONS[action](self.x(c, n), d)
 
     def get(self, *q):
         with self.engine.connect() as c:
@@ -475,5 +476,5 @@ def test_sample_mode_is_separate(tmp_path):
     assert TestClient(app, headers=dict(H, host="evil.example")).get("/api/start").status_code == 403
     with app.state.h.engine.connect() as c:
         assert c.execute(select(func.count()).select_from(regularization)).scalar() and c.execute(select(holiday_cal)).first()
-        assert c.execute(text("select count(*) from employee")).scalar() == 20
+        assert c.execute(text("select count(*) from employee")).scalar() == 21
     app.state.h.engine.dispose()
