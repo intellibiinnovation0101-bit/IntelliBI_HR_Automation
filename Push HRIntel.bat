@@ -13,10 +13,17 @@ if not "%CUR%"=="%BRANCH%" (echo This folder is on branch %CUR%, not %BRANCH%. N
 
 git add -A
 set BAD=
-for /f "delims=" %%f in ('git diff --cached --name-only ^| findstr /r /i "^output/ ^data/ ^credentials/ ^temp/ ^logs/ config/config.local.yaml \.xlsx$ \.xls$ \.db$ \.csv$ \.pdf$ \.key$ \.pem$ \.env$"') do (
-  if /i not "%%f"=="credentials/sql_server.example.json" (echo   private file: %%f & set BAD=1)
+set LIST=%TEMP%\hrintel_push_files.txt
+git diff --cached --name-only > "%LIST%"
+findstr /r /i "^output/ ^data/ ^credentials/ ^temp/ ^logs/ config/config.local.yaml \.xls \.db \.csv \.pdf \.key \.pem \.env \.sqlite" "%LIST%" | findstr /v /i /x /c:"credentials/sql_server.example.json" > "%LIST%.bad"
+for %%A in ("%LIST%.bad") do if %%~zA gtr 0 set BAD=1
+if defined BAD (
+  echo These private files must not go to GitHub:
+  type "%LIST%.bad"
+  git reset -q
+  echo Nothing was pushed.
+  pause & exit /b 1
 )
-if defined BAD (git reset -q & echo These files must not go to GitHub. Nothing was pushed. & pause & exit /b 1)
 
 git diff --cached --quiet && goto push
 echo Changes to send:

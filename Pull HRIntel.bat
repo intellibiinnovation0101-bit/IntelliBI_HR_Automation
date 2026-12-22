@@ -34,7 +34,7 @@ echo Getting the latest code (%BRANCH%)...
 git fetch -q origin %BRANCH% || (echo. & echo Could not reach GitHub. Check the internet and the GitHub sign-in, then run this file again. & pause & exit /b 1)
 
 set DIRTY=
-for /f "delims=" %%i in ('git status --porcelain --untracked-files=no 2^>nul') do set DIRTY=1
+git rev-parse -q --verify HEAD >nul 2>nul && (git update-index -q --refresh >nul 2>nul & git diff-index --quiet HEAD -- || set DIRTY=1)
 if defined DIRTY (
   echo.
   echo Files of the program were changed on this PC. Nothing was updated, so these changes are kept:
