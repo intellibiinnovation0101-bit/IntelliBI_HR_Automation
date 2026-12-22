@@ -9,7 +9,7 @@ import re
 
 from sqlalchemy import delete, func, insert, select, update
 
-from . import clock, documents, flow, hiring, letters, offboarding, onboarding, payroll, performance, service
+from . import clock, documents, flow, hiring, letters, offboarding, onboarding, payroll, performance, seed, service
 from .access import Ctx, Refuse
 from .schema import (check_item, check_template, criteria_set, doc_template, doc_version, incentive_rule, leave_app, notification_rule, quick_link, regularization, rule,
                      rule_version, salary_structure)
@@ -61,6 +61,7 @@ def name_from_email(c) -> int:
 def seed_missing(c) -> None:
     """Idempotent, on every start: a database from an earlier version gets what the newer modules need."""
     name_from_email(c)
+    seed.fill_company_years(c)
     at, have = clock.stamp(), {r for r, in c.execute(select(rule.c.id))}
     for rid, name, cat, key, num, fmt, src in RULES:
         if rid not in have:

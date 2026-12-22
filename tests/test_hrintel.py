@@ -280,6 +280,8 @@ def test_shift_for_one_person(w):
 
 
 def test_holiday_calendar_steps(w):
+    with w.engine.begin() as c:
+        c.execute(holiday.insert().values(year=2026, name="Festival Holiday (to be decided)", d="", type="Festival", mand="Mandatory"))
     with pytest.raises(Refuse, match="no date"):
         w.do(2, "hol.step", year=2026, step="submit")
     for h in w.get(select(holiday).where(holiday.c.year == 2026, holiday.c.d == "")):
@@ -542,3 +544,21 @@ def test_drive_without_a_key_reads_the_downloaded_csvs_once(w, tmp_path, monkeyp
     monkeypatch.setattr(importer, "read_drive", lambda cfg: (_ for _ in ()).throw(OSError("boom")))
     with pytest.raises(RuntimeError, match="No Google key"):
         importer.refresh(w.engine, dict(cfg, csv_folder=""), threading.Lock())
+
+
+def test_a_placeholder_holiday_year_gets_the_company_list_but_typed_rows_stay(w):
+    from hrintel import seed
+    from hrintel.schema import holiday, holiday_cal
+    with w.engine.begin() as c:
+        for y in (2026, 2027):
+            c.execute(holiday.delete().where(holiday.c.year == y))
+            c.execute(holiday_cal.delete().where(holiday_cal.c.year == y))
+        seed.COMPANY_YEARS, keep = {}, seed.COMPANY_YEARS
+        seed.add_year(c, 2026)
+        seed.add_year(c, 2027)
+        seed.COMPANY_YEARS = keep
+        c.execute(holiday.update().where(holiday.c.year == 2027, holiday.c.name == "Republic Day").values(name="Republic Day (typed)"))
+        assert seed.fill_company_years(c) == 1 and seed.fill_company_years(c) == 0
+    days = {r["name"]: r["d"] for r in w.get(select(holiday).where(holiday.c.year == 2026))}
+    assert days["Christmas"] == "2026-12-25" and days["Diwali (Lakshmi Puja)"] == "2026-11-08" and len(days) == 10
+    assert any("typed" in r["name"] for r in w.get(select(holiday).where(holiday.c.year == 2027)))

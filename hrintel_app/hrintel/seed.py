@@ -44,10 +44,36 @@ LEAVE = [("EL", "Earned Leave", "1.5 days per month (18 per year)", A, True), ("
 
 
 # The company's own list, confirmed on 22 Dec 2026. Festival dates from the Maharashtra calendars; Ramzan-Id depends on the moon.
-COMPANY_YEARS = {2027: [("New Year", "01-01", "Company"), ("Republic Day", "01-26", "National"), ("Ramzan-Id (Id-ul-Fitr)", "03-10", "Festival"),
+COMPANY_YEARS = {2026: [("New Year", "01-01", "Company"), ("Republic Day", "01-26", "National"), ("Ramzan-Id (Id-ul-Fitr)", "03-21", "Festival"),
+                        ("May Day / Maharashtra Day", "05-01", "National / State"), ("Independence Day", "08-15", "National"),
+                        ("Ganesh Chaturthi", "09-14", "Festival"), ("Gandhi Jayanti", "10-02", "National"), ("Dussehra", "10-20", "Festival"),
+                        ("Diwali (Lakshmi Puja)", "11-08", "Festival"), ("Christmas", "12-25", "Festival")],
+                 2027: [("New Year", "01-01", "Company"), ("Republic Day", "01-26", "National"), ("Ramzan-Id (Id-ul-Fitr)", "03-10", "Festival"),
                         ("May Day / Maharashtra Day", "05-01", "National / State"), ("Independence Day", "08-15", "National"),
                         ("Ganesh Chaturthi", "09-04", "Festival"), ("Gandhi Jayanti", "10-02", "National"), ("Dussehra", "10-09", "Festival"),
                         ("Diwali (Lakshmi Puja)", "10-29", "Festival"), ("Christmas", "12-25", "Festival")]}
+
+
+def placeholder_rows(year: int) -> set:
+    """The rows add_year writes for a year without a company list: national days and 'to be decided' festivals."""
+    return {(n, f"{year}-{md}") for n, md in (("Republic Day", "01-26"), ("Maharashtra Day", "05-01"), ("Independence Day", "08-15"),
+                                               ("Gandhi Jayanti", "10-02"))} | {(f"Festival Holiday {i} (to be decided)", "") for i in range(1, 5)}
+
+
+def fill_company_years(c) -> int:
+    """A draft year that still holds only the placeholder rows gets the company's list. A row someone typed, or a
+    calendar sent for review or published, is never changed."""
+    n = 0
+    for year, days in COMPANY_YEARS.items():
+        cal = c.execute(select(holiday_cal).where(holiday_cal.c.year == year)).mappings().first()
+        if not cal or cal["stage"]:
+            continue
+        have = {(r.name, r.d) for r in c.execute(select(holiday.c.name, holiday.c.d).where(holiday.c.year == year))}
+        if have and have == placeholder_rows(year):
+            c.execute(holiday.delete().where(holiday.c.year == year))
+            c.execute(insert(holiday), [dict(year=year, name=nm, d=f"{year}-{md}", type=t, mand="Mandatory") for nm, md, t in days])
+            n += 1
+    return n
 
 
 def add_year(c, year: int) -> None:
