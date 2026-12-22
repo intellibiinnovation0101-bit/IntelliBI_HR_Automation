@@ -16,3 +16,4 @@ __pycache__/
 config/config.local.yaml
 data/
 HRINTEL ADDRESS.txt
+certs/

@@ -70,3 +70,19 @@ Hand-edited program files are listed and saved in the backup (`local_changes.dif
 - `HRIntel_Deploy_OfficePC.bat` -> `hrintel_office.ps1` (taken from the release itself): the Office PC.
 - `hrintel_common.ps1`: steps, banners, log, the private-file rule.
 - `hrintel_install.ps1`: the first installation by hand (see `docs\hrintel_app\run.md`).
+
+## https://hr.intellibi.internal (as OperationsIntel's https://ops.intellibi.internal)
+
+HRIntel serves HTTPS itself with a certificate from the same IntelliBI Internal Root CA as SalesIntel and OperationsIntel,
+and gets its own office address on the Office PC (default 192.168.1.204; SalesIntel is the PC's own address, OperationsIntel 192.168.1.203).
+
+1. Dell: `python hrintel_app\tls_tool.py make-cert --host hr.intellibi.internal --ca-dir C:\Users\vaibh\Documents\IntelliBI_PKI --out output\office_pc\certs`
+   (done 22-Dec-2026, valid 2 years). Copy `hrintel.crt`, `hrintel.key`, `intellibi_root_ca.crt` by USB into `certs\` of the HR Automation folder on the Office PC.
+2. Office PC: `hrintel_app\packaging\Setup Internal URL (Server).bat` (administrator). It switches HRIntel's HTTPS on, adds the address,
+   forwards 443/80 of it, opens the firewall for the office network only, adds the hosts line and checks that SalesIntel and OperationsIntel still answer.
+   Anything failing is undone automatically. Undo by hand: `setup_internal_url.ps1 -Remove`.
+3. Every staff PC: `Setup HRIntel PC (Internal URL).bat` with `setup_hr_pc.ps1` and `intellibi_root_ca.crt` beside it (administrator):
+   trusts the root (already trusted where SalesIntel/OperationsIntel HTTPS is set up), adds the hosts line, desktop shortcut "IntelliBI HRIntel".
+4. Router: keep 192.168.1.204 out of the DHCP range, like .202 and .203.
+
+On the Office PC itself `http://localhost:8620` keeps working. HRIntel's e-mails and letters contain no links, so nothing else changes.

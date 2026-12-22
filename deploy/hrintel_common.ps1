@@ -47,7 +47,7 @@ function Invoke-Git {
 }
 
 # files that must never reach GitHub (salaries, employee data, databases, keys)
-$script:PrivatePattern = '^(output|data|credentials|temp|logs)/|config/config\.local\.yaml$|\.(xlsx|xls|xlsm|csv|pdf|db|sqlite|sqlite3|key|pem|env|pfx|p12)$'
+$script:PrivatePattern = '^(output|data|credentials|temp|logs|certs)/|config/config\.local\.yaml$|\.(xlsx|xls|xlsm|csv|pdf|db|sqlite|sqlite3|key|pem|env|pfx|p12|crt|cer)$'
 $script:PrivateAllowed = @("credentials/sql_server.example.json", "credentials/README.md")
 function Get-PrivateFiles([string[]]$Files) {
     return @($Files | Where-Object { $_ -and ($_ -match $script:PrivatePattern) -and ($script:PrivateAllowed -notcontains $_) })
