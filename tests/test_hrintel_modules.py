@@ -421,7 +421,9 @@ def test_quick_links(w):
             w.do(2, "ql.save", title="X", url=bad)
     with pytest.raises(Forbidden):
         w.do(4, "ql.save", title="X", url="https://x.in/")
+    assert [q["title"] for q in snap(w, 4)["ql"]] == ["Candidate Registration Form", "Employee Onboarding Form"]
     w.do(2, "ql.step", id=1, to="toggle")
+    w.do(2, "ql.step", id=2, to="toggle")
     assert not snap(w, 4)["ql"] and snap(w, 2)["ql"]
 
 

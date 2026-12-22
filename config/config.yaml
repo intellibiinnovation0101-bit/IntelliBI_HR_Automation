@@ -60,3 +60,10 @@ hrintel:
   test_mailbox: ""
   smtp_host: smtp.gmail.com
   smtp_port: 587                        # login in credentials/hr_mail.json {"username": "...", "password": "..."}
+
+# --- Employee Onboarding Form -> HRIntel (hr_data_collection/pyOnboardingSync.py) ----------------------------
+onboarding:
+  sheet_id: 10HXQ6d6Orb6pjwg3JY9VQXpdtzQoSz3IoUKCP0nMvoU   # "IntelliBI - Onboarding Responses" (read-only)
+  form_url: https://forms.gle/iCgkeh5BNdpS4fx87             # the Employee Onboarding Form (Quick Link in HRIntel)
+  inactive: []          # names never added (put the real names in config.local.yaml, not here)
+  confirmed_new: []     # people in the sheet but not yet in HRIntel, confirmed to be added (config.local.yaml)

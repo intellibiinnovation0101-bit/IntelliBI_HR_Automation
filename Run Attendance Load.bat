@@ -7,5 +7,8 @@ for /f "delims=" %%b in ('git rev-parse --abbrev-ref HEAD 2^>nul') do set BRANCH
 if defined BRANCH git pull -q --ff-only origin %BRANCH% 2>nul
 ".venv\Scripts\python.exe" hr_data_collection\pyAttendanceSqlLoad.py %*
 set RC=%ERRORLEVEL%
+REM Scheduled runs (--mode auto) also bring the Employee Onboarding Form responses into HRIntel (only empty fields
+REM are filled, nobody is created twice; report in output\onboarding). It never changes the result of the load.
+if /i "%~2"=="auto" ".venv\Scripts\python.exe" hr_data_collection\pyOnboardingSync.py --apply
 if "%~1"=="" pause
 exit /b %RC%

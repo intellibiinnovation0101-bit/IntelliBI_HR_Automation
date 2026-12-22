@@ -37,6 +37,7 @@ EVENTS = [("Late Arrival", "Punch-in after the shift start plus grace", "Employe
           ("Repeated Violations", "Monthly shortfalls above the threshold", "Employee", "Once per month", True, True), ("Pending Approval", "A request waits longer than its deadline", "Approver", "Once per request", False, False),
           ("Probation Completion", "30 days before the probation ends", "Reporting Manager", "Once", False, True)]
 FORM = ("Candidate Registration Form", "https://forms.gle/HfSX7jPm1ARDZXXA8", "Google Form")
+ONB_FORM = ("Employee Onboarding Form", "https://forms.gle/iCgkeh5BNdpS4fx87", "Google Form")   # sent once the selection is confirmed
 LINK_KINDS = ("Google Form", "Google Sheet", "Document", "Website")
 
 
@@ -70,6 +71,10 @@ def seed_missing(c) -> None:
         c.execute(insert(notification_rule), [dict(event=e, sort=i, trig=t, to=w, freq=f, active=True, cc_mgr=m, cc_hr=h) for i, (e, t, w, f, m, h) in enumerate(EVENTS)])
     if empty(quick_link) and not c.execute(select(service.audit_log.c.id).where(service.audit_log.c.act == "Removed quick link").limit(1)).first():
         c.execute(insert(quick_link).values(title=FORM[0], url=FORM[1], kind=FORM[2], on=True, sort=1))
+    removed = {r for r, in c.execute(select(service.audit_log.c.rec).where(service.audit_log.c.act == "Removed quick link"))}
+    if ONB_FORM[0] not in removed and not c.execute(select(quick_link.c.id).where(quick_link.c.url == ONB_FORM[1])).first():
+        c.execute(insert(quick_link).values(title=ONB_FORM[0], url=ONB_FORM[1], kind=ONB_FORM[2], on=True,
+                                            sort=(c.execute(select(func.max(quick_link.c.sort))).scalar() or 0) + 1))
 
 
 # ── quick links and notification switches ───────────────────────────────────
