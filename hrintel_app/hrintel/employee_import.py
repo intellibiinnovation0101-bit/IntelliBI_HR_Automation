@@ -9,16 +9,19 @@ import csv
 import datetime as dt
 import io
 
+from sqlalchemy import delete, insert
+
 from . import clock
 from .access import Ctx, Refuse
-from .service import SENSITIVE, emp_save, sensitive_save
+from .schema import pay_profile
+from .service import SENSITIVE, audit, emp_save, sensitive_save
 
 COLUMNS = {"Employee Name": "name", "Department": "dept", "Designation": "desig", "Reporting Manager": "mgr", "Branch": "branch", "Joining Date": "doj",
            "Employment Type": "type", "Employment Status": "status", "Last Working Date": "lwd", "Biometric ID": "bio", "Official Email": "email",
            "Personal Email": "personal_email", "Contact Number": "phone", "Date Of Birth": "dob", "Emergency Contact Name": "emg_name",
            "Emergency Contact Relationship": "emg_rel", "Emergency Contact Number": "emg_phone", "Annual CTC": "ctc", "Opening Leave Balance": "opening",
            "Opening Balance Date": "opening_on", "PAN": "pan", "UAN": "uan", "PF Number": "pf_no", "ESIC": "esic", "Bank Name": "bank_name",
-           "Account Number": "bank_account", "IFSC": "ifsc"}
+           "Account Number": "bank_account", "IFSC": "ifsc", "PF Deducted": "pf_on"}
 MUST = ("Employee Name", "Department", "Designation", "Joining Date")
 DATES = {"doj", "dob", "lwd", "opening_on"}
 MAX_BYTES, MAX_ROWS = 5_000_000, 2000
@@ -44,7 +47,8 @@ def template() -> bytes:
                  "Reporting Manager: the manager's name exactly as in this sheet, or an existing Employee ID.",
                  "Biometric ID: the user number on the attendance device.", "Dates: a date cell, or yyyy-mm-dd, or dd-mm-yyyy.",
                  "Employment Type: Full-Time, Intern or Contract. Employment Status: Active, Probation, Notice Period or Relieved.",
-                 "Opening Leave Balance: Earned Leave days on the Opening Balance Date. Monthly credits start from that month."):
+                 "Opening Leave Balance: Earned Leave days on the Opening Balance Date. Monthly credits start from that month.",
+                 "PF Deducted: Yes or No. Empty = PF only for employees with a PF Number. Finance can change it later under Set Deductions."):
         n.append([line])
     n.column_dimensions["A"].width = 110
     out = io.BytesIO()
@@ -137,7 +141,14 @@ def run(x: Ctx, d: dict, savepoint) -> dict:
                 if len(hits) != 1:
                     raise Refuse(f"Reporting Manager '{boss}' was not found." if not hits else f"More than one employee is named '{boss}'. Use the Employee ID.")
                 r["mgr"] = hits[0]
-            res = emp_save(x, {k: v for k, v in r.items() if k != "_row" and k not in SENSITIVE})
+            pf = str(r.get("pf_on") or "").strip().lower()
+            if pf not in ("", "yes", "no"):
+                raise Refuse("PF Deducted: write Yes or No.")
+            res = emp_save(x, {k: v for k, v in r.items() if k not in ("_row", "pf_on") and k not in SENSITIVE})
+            if pf:
+                x.c.execute(delete(pay_profile).where(pay_profile.c.emp_id == res["id"]))
+                x.c.execute(insert(pay_profile).values(emp_id=res["id"], pf=pf == "yes", esic=False, pt=True, tds=0, by_id=x.id, at=clock.stamp()))
+                audit(x, "Changed payroll deductions", f"Employee {res['id']}", now="PF, PT" if pf == "yes" else "PT", emp=res["id"])
             if any(r.get(k) for k in SENSITIVE):
                 sensitive_save(x, dict({k: r.get(k) for k in SENSITIVE}, id=res["id"]))
             warn = [] if r.get("bio") else ["no Biometric ID, so no attendance"]

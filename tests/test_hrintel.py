@@ -17,7 +17,7 @@ from hrintel.attendance import process, unmapped  # noqa: E402
 from hrintel.engine import Shift, assess, collapse, compute_day  # noqa: E402
 from hrintel.rules import Rules  # noqa: E402
 from hrintel.schema import (app_user, attendance_day, audit_log, employee, employee_salary, employee_sensitive,  # noqa: E402
-                            holiday, holiday_cal, leave_app, notification, open_engine, raw_punch, regularization)
+                            holiday, holiday_cal, leave_app, notification, open_engine, pay_profile, raw_punch, regularization)
 from hrintel.security import Keys, hash_password  # noqa: E402
 from hrintel.server import create  # noqa: E402
 
@@ -456,13 +456,19 @@ def test_excel_import_all_or_nothing(srv):
     put(3, Employee_Name="Bala", Department="Sales", Designation="Manager", Joining_Date="05-01-2025", Biometric_ID="4")
     d = post(True)
     assert not d["saved"] and [e["row"] for e in d["errors"]] == [2, 3] and "already mapped" in d["errors"][1]["error"]
-    put(3, Biometric_ID="22")
+    put(3, Biometric_ID="22", PF_Deducted="maybe")
+    assert any("Yes or No" in x["error"] for x in post()["errors"])
+    put(3, PF_Deducted="No")
+    put(2, PF_Deducted="Yes")
     d = post()
     assert not d["saved"] and not d["errors"] and len(d["rows"]) == 2
     assert len(c.get("/api/snap").json()["emp"]) == 7
     assert post(True)["saved"]
     e = {x["name"]: x for x in c.get("/api/snap").json()["emp"]}
     assert e["Asha"]["mgr"] == e["Bala"]["id"] and e["Asha"]["ctc"] == 300000 and e["Bala"]["doj"] == "2025-01-05"
+    with srv.app.state.h.engine.connect() as cn:
+        pf = dict(cn.execute(select(pay_profile.c.emp_id, pay_profile.c.pf)).all())
+    assert pf == {e["Asha"]["id"]: True, e["Bala"]["id"]: False}
     assert srv("mgr").post("/api/do/emp.import", json={}).status_code == 403
 
 
