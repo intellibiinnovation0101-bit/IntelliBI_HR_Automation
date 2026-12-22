@@ -43,10 +43,20 @@ LEAVE = [("EL", "Earned Leave", "1.5 days per month (18 per year)", A, True), ("
          ("MRL", "Marriage Leave", "Pending policy", DR, True), ("OSL", "Other Special Leave", "Pending policy", DR, True)]
 
 
+# The company's own list, given on 22 Dec 2026. Festival dates from the Maharashtra calendars; Ramzan-Id depends on the moon.
+COMPANY_YEARS = {2027: [("New Year", "01-01", "Company"), ("Republic Day", "01-26", "National"), ("Ramzan-Id (Id-ul-Fitr)", "03-10", "Festival"),
+                        ("Holi (Dhulivandan)", "03-23", "Festival"), ("May Day / Maharashtra Day", "05-01", "National / State"),
+                        ("Ganesh Chaturthi", "09-04", "Festival"), ("Dussehra", "10-09", "Festival"), ("Diwali (Lakshmi Puja)", "10-29", "Festival"),
+                        ("Diwali (Balipratipada)", "10-30", "Festival"), ("Christmas", "12-25", "Festival")]}
+
+
 def add_year(c, year: int) -> None:
     if c.execute(select(holiday_cal.c.year).where(holiday_cal.c.year == year)).first():
         return
     c.execute(insert(holiday_cal).values(year=year, stage=0))
+    if year in COMPANY_YEARS:
+        c.execute(insert(holiday), [dict(year=year, name=n, d=f"{year}-{md}", type=t, mand="Mandatory") for n, md, t in COMPANY_YEARS[year]])
+        return
     rows = [("Republic Day", "01-26", "National"), ("Maharashtra Day", "05-01", "National / State"),
             ("Independence Day", "08-15", "National"), ("Gandhi Jayanti", "10-02", "National")]
     c.execute(insert(holiday), [dict(year=year, name=n, d=f"{year}-{md}", type=t, mand="Mandatory") for n, md, t in rows] +

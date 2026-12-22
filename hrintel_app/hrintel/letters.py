@@ -27,46 +27,49 @@ To,
 
 Subject: Offer Letter
 
-Dear {First Name},
+Dear {Employee Name},
 
-We are pleased to offer you the position of {Designation} in the {Department} team on the following terms.
+We are pleased to appoint you as {Designation} with {Company}, Pune on the following terms and conditions.
 
 # 1. Offer Details
 Date of Joining: {Joining Date}
 Employment Type: {Employment Type}
-Probation Period: {Probation Period}
+Probation Period: {Probation Period} (extendable at the Company's discretion)
 Place of Posting: {Work Location}
 Reporting Manager: {Reporting Manager}
 
 # 2. Roles And Responsibilities
-You will carry out the duties of {Designation} and other work reasonably assigned to you by your reporting manager.
+You will carry out the duties of {Designation} and achieve the targets assigned to you. You will perform additional duties assigned by your Reporting Manager or the Management.
 
 # 3. Working Hours
 {Working Hours}
+Working hours and days may be revised based on business requirements.
 
 # 4. Termination
-During probation or after confirmation, either side may end the employment by giving the notice stated below. The company may end the employment without notice in case of serious misconduct.
+Either party may terminate the employment by giving written or e-mail notice of the notice period below, or salary in lieu of notice. The Company may terminate the employment immediately in cases of misconduct, policy violation, poor performance or breach of confidentiality. All Company assets must be returned and the exit formalities completed before your relieving.
 
 # 5. Confidentiality And Company Policies
-You will keep company, client and student information confidential, during and after your employment, and follow the company policies published in HRIntel.
+You will maintain strict confidentiality of all Company information, client data and business processes, and comply with the Code of Conduct and all Company policies, including IT, HR and workplace policies. Salary information is confidential and should not be shared with others in the workplace.
 
 # 6. Notice Period
-{Notice Period}
+In the event of resignation you will serve a notice period of {Notice Period}, effective from the date the resignation is accepted, and ensure a proper handover of responsibilities, duties and Company assets before your last working day. An early release or notice period waiver may be considered at the sole discretion of the Company, subject to business requirements and management approval. The Company reserves the right to recover notice period pay where the notice period is not served.
 
 # 7. General Conditions
-This offer depends on satisfactory verification of your documents, education and earlier employment.
+This offer is subject to successful document verification and background checks. The Company reserves the right to amend policies and employment terms as required.
 
 # 8. Compensation
-Annual CTC: {Annual CTC}. Incentive eligibility: {Incentive Eligibility}.
+Your Annual CTC will be {Annual CTC}. Variable pay: {Incentive Eligibility}.
 
-{Salary Breakup}""" + SIGN + """
+{Salary Breakup}
+
+We welcome you to {Company} and wish you a successful career with us.""" + SIGN + """
 
 # Acknowledgement And Acceptance
-I accept the offer on the terms above.
+I, {Employee Name}, have read, understood and agree to abide by the terms of this Offer Letter.
 
-Name: {Employee Name}
+Signature:
 
-Signature and date:""",
+Date:""",
     "Appointment Letter": HEAD + """Subject: Appointment as {Designation}
 
 Dear {First Name},
