@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1f7bff"/><stop offset="0.55" stop-color="#035fff"/><stop offset="1" stop-color="#391387"/>
+    </linearGradient>
+    <linearGradient id="arc" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="43" y2="43">
+      <stop offset="0.5" stop-color="#f45e1e"/><stop offset="0.5" stop-color="#ffa347"/>
+    </linearGradient>
+    <linearGradient id="leaf" gradientUnits="userSpaceOnUse" x1="2" y1="23" x2="18.5" y2="39.5">
+      <stop offset="0.5" stop-color="#ffffff"/><stop offset="0.5" stop-color="#b4d0ff"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".18"/><stop offset=".5" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="64" height="64" rx="14" fill="url(#bg)"/>
+  <rect x="0" y="0" width="64" height="64" rx="14" fill="url(#gloss)"/>
+  <rect x="1" y="1" width="62" height="62" rx="13" fill="none" stroke="#ffffff" stroke-opacity=".22" stroke-width="2"/>
+  <g transform="translate(13 6) scale(0.93)">
+    <path d="M6 9.5 C24 8.5 36.5 21 36.5 44" fill="none" stroke="url(#arc)" stroke-width="11.5" stroke-linecap="round"/>
+    <path d="M2 56 L2 31 Q2 23 10.5 23 Q19.5 23 19.5 32 L19.5 39.5 Z" fill="url(#leaf)" stroke="url(#leaf)" stroke-width="1.5" stroke-linejoin="round"/>
+  </g>
+</svg>
