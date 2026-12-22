@@ -143,6 +143,9 @@ def main(argv=None) -> int:
     write_run_log(sink, log_folder, runlog_name, run_id, started, finished, results, log)
 
     failed = [r for r in results if r.status != "OK"]
+    if not args.dry_run and len(failed) < len(results):
+        # HRIntel watches this file and reads the new punches straight after each load (not only every 15 minutes)
+        (paths.CACHE_DIR / "attendance_load.done").write_text(finished, encoding="utf-8")
     log.info("----- summary -----")
     for r in results:
         log.info(f"{r.status:6} {r.target:<28} {r.mode:<11} read {r.rows_read:>8}  new {r.inserted:>8}  "

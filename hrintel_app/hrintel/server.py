@@ -114,14 +114,29 @@ class App:
             notify.scan(c, self.cfg)
         return out
 
+    def load_mark(self) -> float:
+        """When the attendance load (pyAttendanceSqlLoad, 8 times a day) last finished: it writes cache/attendance_load.done."""
+        try:
+            return (self.root / "cache" / "attendance_load.done").stat().st_mtime
+        except OSError:
+            return 0.0
+
     def work(self) -> None:
+        every = max(1, int(self.cfg.get("refresh_minutes", 15))) * 60
         while not self.stop.is_set():
+            seen = self.load_mark()
             for step in (self.daily, self.refresh, lambda: notify.send(self.engine, self.cfg, self.lock, self.root / "credentials" / "hr_mail.json")):
                 try:
                     step()
                 except Exception:  # noqa: BLE001 — one failed step is logged and tried again; it never stops the server
                     log.exception("Background step failed")
-            self.stop.wait(max(1, int(self.cfg.get("refresh_minutes", 15))) * 60)
+            # wait for the next turn, or less: a finished attendance load is read within 30 seconds
+            waited, poll = 0.0, getattr(self, "poll", 30)
+            while waited < every and not self.stop.wait(poll):
+                waited += poll
+                if self.load_mark() != seen:
+                    log.info("Attendance load finished - reading the new punches now")
+                    break
 
 
 def create(cfg: dict, root: Path, worker: bool = True) -> FastAPI:
