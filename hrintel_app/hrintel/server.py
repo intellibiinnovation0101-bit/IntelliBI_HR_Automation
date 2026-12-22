@@ -32,6 +32,15 @@ class SignIn(Exception):
     pass
 
 
+def release() -> str:
+    """The version stamped by deploy/HRIntel_Deploy_Dell.bat ("dev" in a working copy that was never released)."""
+    import json
+    try:
+        return str(json.loads((Path(__file__).resolve().parents[2] / "deploy" / "release.json").read_text(encoding="utf-8"))["version"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return "dev"
+
+
 class App:
     """Engine, keys and lock of one running server."""
 
@@ -160,7 +169,7 @@ def create(cfg: dict, root: Path, worker: bool = True) -> FastAPI:
 
     @app.get("/healthz")
     def health():
-        return {"app": "HRIntel", "demo": h.demo}
+        return {"app": "HRIntel", "demo": h.demo, "version": release()}
 
     # ── sign in ─────────────────────────────────────────────────────────────
     @app.get("/api/start")
