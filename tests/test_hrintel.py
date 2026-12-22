@@ -496,3 +496,15 @@ def test_opening_leave_balance_can_be_set_later(w):
     assert w.bal()["avail"] == 7 + el / 2                        # the November credit is inside the 7; December's stays
     w.do(2, "leave.opening", id="IBI-0004", opening=0, opening_on="2026-11-01")
     assert w.bal()["avail"] == el                                # back to 0 with both credits again
+
+
+def test_a_director_named_by_their_email_is_shown_as_intellibi_director(w):
+    from hrintel import modules as m
+    with w.engine.begin() as c:
+        c.execute(employee.update().where(employee.c.id == "IBI-0001").values(name="Info@company In"))
+        c.execute(employee.update().where(employee.c.id == "IBI-0004").values(name="someone@x In"))   # not a Director: left
+        assert m.name_from_email(c) == 1 and m.name_from_email(c) == 0
+    names = {r["id"]: r["name"] for r in w.get(select(employee))}
+    assert names["IBI-0001"] == "IntelliBI Director" and names["IBI-0004"] == "someone@x In"
+    with pytest.raises(Refuse, match="not an e-mail"):
+        w.do(2, "emp.save", id="IBI-0005", name="a@b.in")

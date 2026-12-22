@@ -360,6 +360,8 @@ def _check_employee(x: Ctx, d: dict, old: dict | None) -> dict:
              phone=txt(d, "phone", most=40), dob=date(d, "dob", "the date of birth", False),
              lwd=date(d, "lwd", "the last working date", False), mgr=str(d.get("mgr") or ""), bio=txt(d, "bio", most=40) or None,
              emg_name=txt(d, "emg_name"), emg_rel=txt(d, "emg_rel", most=60), emg_phone=txt(d, "emg_phone", most=40))
+    if "@" in v["name"]:
+        raise Refuse("Enter the employee's name, not an e-mail address.", "name")
     if v["type"] not in TYPES:
         raise Refuse("Select the employment type.", "type")
     prob_end = clock.add_months(v["doj"], int(Rules(x.c).value("probMonths", clock.today())))

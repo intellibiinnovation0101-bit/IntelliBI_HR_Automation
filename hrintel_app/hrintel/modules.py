@@ -41,8 +41,26 @@ ONB_FORM = ("Employee Onboarding Form", "https://forms.gle/iCgkeh5BNdpS4fx87", "
 LINK_KINDS = ("Google Form", "Google Sheet", "Document", "Website")
 
 
+DIRECTOR_NAME = "IntelliBI Director"
+
+
+def name_from_email(c) -> int:
+    """A Director whose name was made from their login e-mail (it has an @) is shown as IntelliBI Director.
+    A name a person typed, and the login e-mail itself, are never changed."""
+    n = 0
+    for eid, name, roles in c.execute(select(service.employee.c.id, service.employee.c.name, service.app_user.c.roles)
+                                      .join(service.app_user, service.app_user.c.emp_id == service.employee.c.id)):
+        if "@" in (name or "") and "Director" in str(roles).split(","):
+            c.execute(update(service.employee).where(service.employee.c.id == eid).values(name=DIRECTOR_NAME))
+            c.execute(insert(service.audit_log).values(at=clock.stamp(), by_id=eid, by_name=DIRECTOR_NAME, act="Changed name",
+                                                       rec=f"Employee {eid}", was=name[:500], now=DIRECTOR_NAME, emp_id=eid))
+            n += 1
+    return n
+
+
 def seed_missing(c) -> None:
     """Idempotent, on every start: a database from an earlier version gets what the newer modules need."""
+    name_from_email(c)
     at, have = clock.stamp(), {r for r, in c.execute(select(rule.c.id))}
     for rid, name, cat, key, num, fmt, src in RULES:
         if rid not in have:

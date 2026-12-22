@@ -20,7 +20,7 @@ const pwFields = () => inp('new','New Password','password','autocomplete="new-pa
 function signIn(){ box('Sign In', 'Use your HRIntel login.', inp('email','E-Mail','email','autocomplete="username"') + inp('password','Password','password','autocomplete="current-password"') + '<div class="xs mut">No login or a forgotten password? Ask your HRIntel Super Admin for a one-time link.</div>', 'Sign In'); onForm('login'); }
 function firstRun(){
   if(!INFO.local) return box('HRIntel Is Not Set Up Yet', 'Open HRIntel on the computer where it runs to create the first login.');
-  box('Create The First Login', 'This person becomes the Super Admin and can give logins to everyone else.', inp('name','Your Name') + inp('desig','Designation') + inp('dept','Department') + inp('doj','Joining Date','date') + field('f_role','Also', `<select id="f_role">${opt('Director','Director')}${opt('HR Head','HR Head')}${opt('','Super Admin only')}</select>`) + inp('email','Login E-Mail','email','autocomplete="username"') + pwFields(), 'Create Login'); onForm('first-run'); }
+  box('Create The First Login', 'This person becomes the Super Admin and can give logins to everyone else.', inp('name','Your Name','text','autocomplete="name"') + inp('desig','Designation') + inp('dept','Department') + inp('doj','Joining Date','date') + field('f_role','Also', `<select id="f_role">${opt('Director','Director')}${opt('HR Head','HR Head')}${opt('','Super Admin only')}</select>`) + inp('email','Login E-Mail','email','autocomplete="username"') + pwFields(), 'Create Login'); onForm('first-run'); }
 Object.assign(A, {
   userMenu(){ // the account menu under your name, as in SalesIntel
     const m = $('#whomenu'); if(!m.hidden) return closeWho(true); const u = me();
