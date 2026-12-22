@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, insert, select, update
 
-from . import clock, demo, documents, employee_import, importer, modules, notify, seed, service, snapshot
+from . import clock, demo, documents, employee_import, importer, modules, notify, seed, service, snapshot, tls
 from .access import Ctx, Forbidden, Refuse
 from .attendance import get_setting, process, put_setting
 from .schema import app_user, employee, open_engine
@@ -128,6 +128,7 @@ def create(cfg: dict, root: Path, worker: bool = True) -> FastAPI:
     h = App(cfg, Path(root))
     app = FastAPI(title="HRIntel", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.h = h
+    tc = tls.config(cfg, Path(root))
 
     def local(request: Request) -> bool:
         """On this computer, under its own name (a web page elsewhere cannot point a browser here)."""
@@ -135,6 +136,11 @@ def create(cfg: dict, root: Path, worker: bool = True) -> FastAPI:
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
+        if request.method == "GET" and request.url.scheme == "http" and not request.url.path.startswith("/api"):
+            # https://hr.intellibi.internal: browser pages on HTTP move to HTTPS (never on this PC itself)
+            to = tls.redirect_url(tc, request.headers.get("host", ""), request.url.path, request.url.query)
+            if to:
+                return Response(status_code=308, headers={"Location": to})
         if request.method == "POST":
             # browsers cannot add this header from another site, so a foreign page cannot trigger an action
             if request.headers.get("x-hrintel") != "1":
@@ -169,7 +175,7 @@ def create(cfg: dict, root: Path, worker: bool = True) -> FastAPI:
 
     @app.get("/healthz")
     def health():
-        return {"app": "HRIntel", "demo": h.demo, "version": release()}
+        return {"app": "HRIntel", "demo": h.demo, "version": release(), "tls": tls.health(tc)}
 
     # ── sign in ─────────────────────────────────────────────────────────────
     @app.get("/api/start")

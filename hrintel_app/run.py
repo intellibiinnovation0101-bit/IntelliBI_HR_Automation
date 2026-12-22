@@ -55,7 +55,23 @@ def main() -> int:
     print(f"\n  HRIntel{' (sample data)' if a.demo else ''}: {url}\n  Keep this window open. Close it, or press Ctrl+C, to stop HRIntel.\n", flush=True)
     if not a.no_browser:
         threading.Timer(1.5, webbrowser.open, [url]).start()
-    uvicorn.run(app, host=host, port=port, log_config=None, access_log=False)
+    from hrintel import tls
+    tc = tls.config(cfg, ROOT)
+    if tc["enabled"] and not tls.ready(tc):
+        print(f"  HTTPS is switched on, but {tc['cert_file']} / {tc['key_file']} are missing. Serving HTTP only.", flush=True)
+    if a.demo or not tls.ready(tc):
+        uvicorn.run(app, host=host, port=port, log_config=None, access_log=False)
+        return 0
+    # HTTP and HTTPS on one app; the background work (lifespan) runs once, with HTTP
+    import asyncio
+    http = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_config=None, access_log=False))
+    https = uvicorn.Server(uvicorn.Config(app, host=host, port=int(tc["https_port"]), log_config=None, access_log=False, lifespan="off",
+                                          ssl_certfile=tc["cert_file"], ssl_keyfile=tc["key_file"]))
+    print(f"  HTTPS: port {tc['https_port']}" + (f", {tls.health(tc)['public_url']}" if tc.get("public_host") else ""), flush=True)
+
+    async def both():
+        await asyncio.gather(http.serve(), https.serve())
+    asyncio.run(both())
     return 0
 
 
