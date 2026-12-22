@@ -250,7 +250,7 @@ function Invoke-Setup {
         throw "HRIntel does not answer on http://127.0.0.1:$Port/healthz ($($hr0.error)$($hr0.app)). Start it and run this again. Nothing was changed."
     }
     if (-not (Test-Path (Join-Path $Root 'certs\hrintel.crt')) -or -not (Test-Path (Join-Path $Root 'certs\hrintel.key')) -or -not (Test-Path $RootCa)) {
-        throw "certs\hrintel.crt, certs\hrintel.key and certs\intellibi_root_ca.crt are needed in $Root (made on the Dell, copied by USB). Nothing was changed."
+        throw "certs\hrintel.crt, certs\hrintel.key and certs\intellibi_root_ca.crt are needed in $Root (get them with: .venv\Scripts\python.exe hrintel_app\tls_tool.py fetch-cert ..., see deploy\README.md). Nothing was changed."
     }
     if (-not ($hr0.tls -and $hr0.tls.enabled -and $hr0.tls.redirect_http)) {
         Log '      HRIntel does not serve HTTPS yet: switching it on (tls_tool.py enable-https) and restarting HRIntel ...'

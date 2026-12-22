@@ -8,11 +8,21 @@ HTTPS for HRIntel (https://hr.intellibi.internal), like OperationsIntel's make-c
   On the Office PC (after copying those three files into certs\\ of the HR Automation folder):
     python hrintel_app/tls_tool.py enable-https --host hr.intellibi.internal      [--off]
     python hrintel_app/tls_tool.py tls-status
+  Getting the three files onto the Office PC without a USB stick, as SalesIntel / OperationsIntel get theirs (a
+  private Google Drive release folder; HRIntel's releases are on GitHub, which must never hold a key):
+    python hrintel_app/tls_tool.py fetch-cert --file-id <Drive file id> --sha256 <hash>
+      -> downloads HRIntel_cert_<date>.zip with this folder's Google service account (as the attendance load does),
+         or uses the newest HRIntel_cert_*.zip in Downloads (downloaded in the browser); checks the SHA-256 and
+         writes ONLY hrintel.crt, hrintel.key and intellibi_root_ca.crt into certs\
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
+import os
 import shutil
+import zipfile
 import sys
 from pathlib import Path
 
@@ -21,6 +31,68 @@ sys.path[:0] = [str(ROOT / "common"), str(ROOT / "hrintel_app")]
 import _bootstrap  # noqa: E402,F401
 import config_loader  # noqa: E402
 from hrintel import tls  # noqa: E402
+
+
+CERT_FILES = ("hrintel.crt", "hrintel.key", tls.CA_CERT)
+
+
+def _drive_bytes(file_id: str) -> bytes:
+    """The zip from Google Drive with this folder's service account and impersonation (the attendance load's)."""
+    from google.oauth2 import service_account
+    from googleapiclient.discovery import build
+    from googleapiclient.http import MediaIoBaseDownload
+    sa = os.environ.get("GOOGLE_SERVICE_ACCOUNT_FILE", "")
+    if not sa or not os.path.exists(sa):
+        raise RuntimeError(f"no Google service-account key at {sa or 'credentials/service_account.json'}")
+    who = str(config_loader.get("google_drive.impersonate", "") or "")
+    creds = service_account.Credentials.from_service_account_file(sa, scopes=["https://www.googleapis.com/auth/drive"])
+    if who:
+        creds = creds.with_subject(who)
+    drive = build("drive", "v3", credentials=creds, cache_discovery=False)
+    buf = io.BytesIO()
+    dl = MediaIoBaseDownload(buf, drive.files().get_media(fileId=file_id, supportsAllDrives=True))
+    done = False
+    while not done:
+        _, done = dl.next_chunk()
+    return buf.getvalue()
+
+
+def fetch_cert(a) -> int:
+    data, src = None, ""
+    if a.zip:
+        data, src = Path(a.zip).read_bytes(), a.zip
+    if data is None and a.file_id:
+        try:
+            data, src = _drive_bytes(a.file_id), "Google Drive (HRIntel Releases)"
+        except Exception as e:  # noqa: BLE001
+            print(f"Google Drive download did not work: {str(e)[:200]}")
+    if data is None:
+        dl = sorted((Path.home() / "Downloads").glob("HRIntel_cert_*.zip"), key=lambda q: q.stat().st_mtime, reverse=True)
+        if dl:
+            data, src = dl[0].read_bytes(), str(dl[0])
+    if data is None:
+        print("No certificate file found. Open the HRIntel Releases folder in Google Drive in the browser, download "
+              "HRIntel_cert_*.zip (it lands in Downloads) and run this command again. Nothing was changed.")
+        return 1
+    got = hashlib.sha256(data).hexdigest()
+    if got != a.sha256.strip().lower():
+        print(f"The file from {src} is not the expected one (SHA-256 {got[:12]}...). Nothing was changed.")
+        return 1
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        if sorted(z.namelist()) != sorted(CERT_FILES):
+            print(f"Unexpected contents {z.namelist()}. Nothing was changed.")
+            return 1
+        out = ROOT / "certs"
+        out.mkdir(exist_ok=True)
+        for n in CERT_FILES:
+            (out / n).write_bytes(z.read(n))
+    print(f"OK  from {src} (SHA-256 checked) -> {out}:")
+    for n in CERT_FILES:
+        print(f"    {n}  {(out / n).stat().st_size} bytes")
+    info = tls.cert_info(str(out / "hrintel.crt"))
+    if info:
+        print(f"    certificate: {info}")
+    return 0
 
 
 def main(argv=None) -> int:
@@ -36,6 +108,10 @@ def main(argv=None) -> int:
     e.add_argument("--host", default="hr.intellibi.internal")
     e.add_argument("--off", action="store_true")
     sub.add_parser("tls-status")
+    f = sub.add_parser("fetch-cert")
+    f.add_argument("--file-id", default="")
+    f.add_argument("--sha256", required=True)
+    f.add_argument("--zip", default="", help="a downloaded HRIntel_cert_*.zip (default: the newest one in Downloads)")
     a = p.parse_args(argv)
 
     if a.cmd == "make-cert":
@@ -45,6 +121,9 @@ def main(argv=None) -> int:
         print(f"Certificate for {', '.join(r['names'])} ({a.days} days) in {out}:\n  hrintel.crt, hrintel.key, {tls.CA_CERT}\n"
               "Copy the three files to certs\\ of the HR Automation folder on the Office PC (USB). Never put them in git.")
         return 0
+
+    if a.cmd == "fetch-cert":
+        return fetch_cert(a)
 
     if a.cmd == "enable-https":
         if a.off:

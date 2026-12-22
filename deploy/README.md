@@ -77,7 +77,7 @@ HRIntel serves HTTPS itself with a certificate from the same IntelliBI Internal 
 and gets its own office address on the Office PC (default 192.168.1.204; SalesIntel is the PC's own address, OperationsIntel 192.168.1.203).
 
 1. Dell: `python hrintel_app\tls_tool.py make-cert --host hr.intellibi.internal --ca-dir C:\Users\vaibh\Documents\IntelliBI_PKI --out output\office_pc\certs`
-   (done 22-Dec-2026, valid 2 years). Copy `hrintel.crt`, `hrintel.key`, `intellibi_root_ca.crt` by USB into `certs\` of the HR Automation folder on the Office PC.
+   (done 22-Dec-2026, valid 2 years). They go to the Office PC like SalesIntel's: as `HRIntel_cert_<date>.zip` in the private Google Drive folder **HRIntel Releases** (only the owner has access; never GitHub). On the Office PC: `.venv\Scripts\python.exe hrintel_app\tls_tool.py fetch-cert --file-id <id> --sha256 <hash>` downloads it with the HR Google service account (or takes the newest one from Downloads), checks it and writes only the three files into `certs\`.
 2. Office PC: `hrintel_app\packaging\Setup Internal URL (Server).bat` (administrator). It switches HRIntel's HTTPS on, adds the address,
    forwards 443/80 of it, opens the firewall for the office network only, adds the hosts line and checks that SalesIntel and OperationsIntel still answer.
    Anything failing is undone automatically. Undo by hand: `setup_internal_url.ps1 -Remove`.
