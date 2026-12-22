@@ -1,10 +1,13 @@
 /* HRIntel — sign in, first login, password link, user menu, start-up. */
 'use strict';
 let INFO = {};
+function closeWho(focus){ const m = $('#whomenu'); if(!m || m.hidden) return; m.hidden = true; $('#who').setAttribute('aria-expanded','false'); document.removeEventListener('click', whoOutside, true); if(focus) $('#who').focus(); }
+function whoOutside(ev){ if(!ev.target.closest('.whow')) closeWho(); }
+document.addEventListener('keydown', ev => { if(ev.key==='Escape' && !$('#whomenu').hidden){ ev.preventDefault(); closeWho(true); } });
 const inp = (id, label, type='text', extra='') => field('f_'+id, label, `<input type="${type}" id="f_${id}" ${extra}>`, {req:1});
 function box(title, msg, body, button){
-  ['#nav','#who','#bell'].forEach(q => { $(q).hidden = true; }); $('#vas').innerHTML = ''; closeOv(); document.title = title+' · HRIntel';
-  $('#main').innerHTML = `<div class="login"><div class="card"><div><h2>${title}</h2><div class="sm mut">${msg}</div></div>${body ? `<form id="lf" novalidate>${body}<div class="note err" id="lerr" role="alert" hidden></div><button class="b" type="submit">${button}</button></form>` : ''}</div></div>`;
+  ['#nav','#who','#bell','#out','.topbar'].forEach(q => { $(q).hidden = true; }); closeWho(); $('#vas').innerHTML = ''; closeOv(); document.title = title+' · IntelliBI HRIntel';
+  $('#main').innerHTML = `<div class="login"><div class="card"><div class="brand" role="img" aria-label="IntelliBI HRIntel"><img src="intellibi_logo.png" alt="IntelliBI"><span class="bsep"></span><span class="bnm"><span class="si"><span class="si-s">HR</span><span class="si-i">Intel</span></span></span></div><div><h2>${title}</h2><div class="sm mut">${msg}</div></div>${body ? `<form id="lf" novalidate>${body}<div class="note err" id="lerr" role="alert" hidden></div><button class="b" type="submit">${button}</button></form>` : ''}</div></div>`;
   const f = $('#lf input'); if(f) f.focus();
 }
 function onForm(path, extra={}){
@@ -19,9 +22,14 @@ function firstRun(){
   if(!INFO.local) return box('HRIntel Is Not Set Up Yet', 'Open HRIntel on the computer where it runs to create the first login.');
   box('Create The First Login', 'This person becomes the Super Admin and can give logins to everyone else.', inp('name','Your Name') + inp('desig','Designation') + inp('dept','Department') + inp('doj','Joining Date','date') + field('f_role','Also', `<select id="f_role">${opt('Director','Director')}${opt('HR Head','HR Head')}${opt('','Super Admin only')}</select>`) + inp('email','Login E-Mail','email','autocomplete="username"') + pwFields(), 'Create Login'); onForm('first-run'); }
 Object.assign(A, {
-  userMenu(){ ov(esc(me().name), kv([['Roles', esc(D.roles.join(', '))],['Login', esc(me().email||'—')],['Employee ID', D.me]]), `${btn('My Profile','myProfile',null,'sec')}${D.cfg.demo?'':btn('Change Password','pwForm',null,'sec')+btn('Sign Out','signOut',null,'dng')}`); },
-  myProfile(){ closeOv(); go('emp-profile', { id:D.me }); },
-  pwForm(){ ov('Change Password', `<div class="fg">${inp('old','Current Password','password','autocomplete="current-password"')}<div></div>${pwFields()}</div>`, btn('Change Password','pwSave')); },
+  userMenu(){ // the account menu under your name, as in SalesIntel
+    const m = $('#whomenu'); if(!m.hidden) return closeWho(true); const u = me();
+    m.innerHTML = `<div class="wm-h"><span class="av" aria-hidden="true">${ini(u.name)}</span><div><b>${esc(u.name)}</b><span>${esc(u.email||'')}</span><span>${esc(D.roles.join(', '))} · ${esc(D.me)}</span></div></div>`
+      + `<button type="button" role="menuitem" data-act="myProfile">${ic('user')}<span>My Profile</span></button>`
+      + (D.cfg.demo ? '' : `<button type="button" role="menuitem" data-act="pwForm">${ic('lock')}<span>Change Password</span></button>`);
+    m.hidden = false; $('#who').setAttribute('aria-expanded','true'); setTimeout(() => document.addEventListener('click', whoOutside, true)); m.querySelector('button').focus(); },
+  myProfile(){ closeWho(); closeOv(); go('emp-profile', { id:D.me }); },
+  pwForm(){ closeWho(); ov('Change Password', `<div class="fg">${inp('old','Current Password','password','autocomplete="current-password"')}<div></div>${pwFields()}</div>`, btn('Change Password','pwSave')); },
   async pwSave(){ const v = {}; ['old','new','confirm'].forEach(k => { v[k] = $('#f_'+k).value; $('#f_'+k+'-e').textContent = ''; });
     try { const r = await api('change-password', v); closeOv(); toast(r.message, 'ok'); } catch(e){ const x = e.field && document.getElementById('f_'+e.field+'-e'); if(x) x.textContent = e.message; else toast(e.message, 'er'); } },
   async signOut(){ try { await api('logout', {}); } finally { D = null; S.hist = []; S.route = ''; MASK = {}; location.hash = ''; signIn(); } },

@@ -22,10 +22,13 @@ input[type=checkbox]{width:16px;height:16px;padding:0;accent-color:var(--blue)}
 /* top bar */
 .topbar{background:#fff;border-bottom:3px solid var(--navy);flex:none;z-index:10}
 .topbar .in{padding:8px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.brand{display:flex;align-items:center;gap:10px;line-height:1;white-space:nowrap;font-weight:700}
-.brand .co{font-size:15px;color:var(--navy);letter-spacing:.2px}
-.brand .bsep{width:1px;height:24px;background:var(--grey)}
-.brand .bnm{font-size:22px}.brand .bnm b{color:var(--blue);font-weight:700}.brand .bnm i{color:var(--orange);font-style:normal}
+/* the IntelliBI product lockup, as SalesIntel and OperationsIntel: logo | product name ("HR" brand blue + "Intel" brand orange) */
+.brand{display:flex;align-items:center;gap:11px;line-height:1;white-space:nowrap}
+.brand img{height:28px;width:auto;display:block}
+.brand .bsep{width:1px;height:26px;background:var(--grey);flex:none}
+.brand .bnm{font-size:22px;font-weight:700;line-height:1;padding-bottom:1px}
+.si{white-space:nowrap;letter-spacing:-.3px;font-weight:700}.si-s{color:var(--blue)}.si-i{color:var(--orange)}
+@media(max-width:520px){.topbar .brand .bsep{display:none}.topbar .brand .bnm{font-size:17px}.topbar .brand{gap:7px}}
 .tag{font-size:var(--fs-xs);font-weight:700;color:var(--teal);background:#e6f6fa;border-radius:999px;padding:3px 10px;white-space:nowrap}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:2px;background:#f6f8fc}
 .seg button{border:0;background:none;height:30px;padding:0 14px;border-radius:999px;font-size:13px;font-weight:600;color:var(--mut)}
@@ -33,12 +36,34 @@ input[type=checkbox]{width:16px;height:16px;padding:0;accent-color:var(--blue)}
 .sp{flex:1}
 .vas{display:flex;align-items:center;gap:8px;font-size:var(--fs-sm);color:var(--mut);font-weight:600}
 .vas select{width:auto;height:32px;font-weight:600;color:var(--navy)}
-.bell{position:relative;width:36px;height:36px;border-radius:50%;border:1px solid var(--line);background:#fff;color:var(--navy);display:flex;align-items:center;justify-content:center}
-.bell svg{width:19px;height:19px}.bell .nb{left:auto;right:-4px;top:-4px}
-.who{display:flex;align-items:center;gap:9px}
+/* bell, account menu and Logout: the same as SalesIntel's header */
+.bell{position:relative;width:38px;height:38px;padding:0;border:0;border-radius:50%;background:none;color:var(--blue);display:flex;align-items:center;justify-content:center;flex:none}
+.bell:hover{background:var(--tint)}
+.bell svg{width:24px;height:24px}
+.bell .nb{left:auto;top:0;right:-2px;min-width:19px;height:19px;padding:0 5px;background:#e5252a;font-size:10.5px;line-height:15px}
+.whow{position:relative;display:flex;align-items:center}
+.who{display:flex;align-items:center;gap:9px;line-height:1}
+.topbar button.who{height:auto;min-height:40px;padding:4px 10px 4px 4px;border:0;border-radius:999px;background:none;color:inherit;transition:background .15s}
+.topbar button.who:hover,.topbar button.who[aria-expanded="true"]{background:var(--tint)}
+.who .chev{width:15px;height:15px;color:var(--blue);flex:none;transition:transform .15s}
+.who[aria-expanded="true"] .chev{transform:rotate(180deg)}
+.whomenu{position:absolute;right:0;top:calc(100% + 8px);min-width:268px;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 16px 36px rgba(7,35,74,.18);z-index:60;padding:6px}
+.whomenu .wm-h{display:flex;gap:11px;align-items:center;padding:10px 10px 12px;border-bottom:1px solid var(--line);margin-bottom:6px}
+.whomenu .wm-h .av{width:38px;height:38px;font-size:13px}
+.whomenu .wm-h b{display:block;color:var(--navy);font-size:14.5px;line-height:1.25}
+.whomenu .wm-h div>span{display:block;color:var(--mut);font-size:12.5px;line-height:1.35;overflow-wrap:anywhere}
+.whomenu button{width:100%;display:flex;align-items:center;gap:11px;height:42px;padding:0 12px;border:0;background:none;color:var(--navy);font-weight:600;font-size:14px;border-radius:9px;text-align:left}
+.whomenu button:hover,.whomenu button:focus-visible{background:var(--tint);color:var(--blue);outline:none}
+.whomenu button svg{width:18px;height:18px;color:var(--blue);flex:none}
+.topbar .out{margin-left:6px;display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 15px 0 12px;border-radius:999px;background:#fff;color:var(--blue);border:1.5px solid var(--sky);font-size:13.5px;font-weight:600;letter-spacing:.1px;transition:background .15s,color .15s,border-color .15s}
+.topbar .out svg{width:17px;height:17px;flex:none}
+.topbar .out:hover{background:var(--blue);border-color:var(--blue);color:#fff}
+.topbar .out:active{background:var(--navy);border-color:var(--navy);color:#fff}
+@media(max-width:640px){.bell{width:34px;height:34px}.who .chev{display:none}.whow{min-width:0;flex:0 1 auto}.topbar button.who{min-width:0;padding:4px 6px;gap:6px}}
+@media(max-width:520px){.whomenu{right:-60px;min-width:240px;max-width:calc(100vw - 24px)}.topbar button.who{padding:3px;flex:none}.topbar .who .nm{display:none}.topbar .out span{display:none}.topbar .out{padding:0 10px}}
 .av{width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none;background:linear-gradient(135deg,var(--blue),var(--teal));color:#fff;font-size:12.5px;font-weight:700}
 .av.lg{width:54px;height:54px;font-size:18px}
-.who .nm{font-size:14px;font-weight:700;color:var(--blue);white-space:nowrap}.who .rl{font-size:var(--fs-xs);color:var(--mut)}
+.who .nm{font-size:15px;font-weight:700;color:var(--blue);white-space:nowrap}
 
 /* layout + left navigation */
 .layout{display:flex;flex:1;min-height:0}
@@ -202,7 +227,7 @@ svg.ch{width:100%;height:auto;display:block}svg.ch text{font:11px Inter,"Segoe U
 
 @media(max-width:1100px){.kg.six{grid-template-columns:repeat(3,minmax(0,1fr))}.g3{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:860px){.g2,.g21,.g3,.fg{grid-template-columns:minmax(0,1fr)}.sidenav{width:60px}.sidenav .lbl,.sidenav .chev,.sidenav .grp .sub,.sidenav .navh,.sidenav .sn{display:none!important}.subnav{display:flex}.sidenav .navi{padding:0;justify-content:center}
-  .wrap{padding:14px 14px 34px}.who .nm,.who .rl,.brand .co,.brand .bsep{display:none}.cd{min-height:48px;padding:4px 5px}.tb input[type=search]{width:100%}}
+  .wrap{padding:14px 14px 34px}.who .nm,.brand .bsep{display:none}.cd{min-height:48px;padding:4px 5px}.tb input[type=search]{width:100%}}
 
 /* section links shown above the page when the menu is an icon rail (collapsed or narrow screen) */
 .subnav{display:none;gap:6px;overflow-x:auto;margin:0 0 12px;padding-bottom:2px}
@@ -218,7 +243,7 @@ svg.ch{width:100%;height:auto;display:block}svg.ch text{font:11px Inter,"Segoe U
 /* sign in, user menu, form extras */
 .login{flex:1;display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto}
 .login .card{width:min(440px,100%);padding:26px;display:flex;flex-direction:column;gap:14px;box-shadow:0 10px 34px rgba(7,35,74,.1)}
-.login h2{font-size:var(--fs-page)}.login form{display:flex;flex-direction:column;gap:12px}
+.login h2{font-size:var(--fs-page)}.login .brand .bnm{font-size:25px}.login form{display:flex;flex-direction:column;gap:12px}
 .who{border:0;background:none;text-align:left;border-radius:8px;padding:2px 6px}button.who:hover{background:var(--tint)}
 .chk{display:flex!important;align-items:center;gap:8px;font-size:var(--fs-body)!important;font-weight:500!important}
 .f input.bad,.f select.bad,.f textarea.bad{border-color:var(--err)}

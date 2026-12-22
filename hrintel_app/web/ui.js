@@ -5,7 +5,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;
 const J = o => esc(JSON.stringify(o));
 const IC = {
  dash:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
- user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>', task:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 12l3 3 5-6"/>',
+ down:'<path d="m6 9 6 6 6-6"/>', lock:'<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>', task:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 12l3 3 5-6"/>',
  users:'<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5M16 4.5a3.5 3.5 0 010 7M18 14.8c2.4.6 4 2.3 4 5.2"/>',
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', cal:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
  find:'<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/>', inn:'<path d="M10 17l5-5-5-5M15 12H3M14 3h5a2 2 0 012 2v14a2 2 0 01-2 2h-5"/>',
@@ -128,8 +128,9 @@ function buildNav(){
         <ul class="sub">${kids.map(c => `<li><a class="sn ${S.route===c[0]?'active':''}" data-go="${c[0]}">${c[1]}</a></li>`).join('')}</ul></li>`; }).join('') + '</ul>';
   }
   n.innerHTML = h + '</div>';
-  const u = me(), open = taskList().filter(t => !t.done).length; n.hidden = $('#who').hidden = $('#bell').hidden = false;
-  $('#who').innerHTML = `<span class="av">${ini(u.name)}</span><span><span class="nm">${esc(u.name)}</span><br><span class="rl">${esc(mainRole())}</span></span>`;
+  const u = me(), open = taskList().filter(t => !t.done).length; n.hidden = $('#who').hidden = $('#bell').hidden = $('.topbar').hidden = false;
+  $('#who').innerHTML = `<span class="av" aria-hidden="true">${ini(u.name)}</span><span class="nm">${esc(u.name)}</span>${ic('down','chev')}`; $('#who').title = (u.email ? u.email+' · ' : '')+mainRole()+' · My account';
+  $('#out').hidden = !!D.cfg.demo;
   $('#bellc').innerHTML = open ? `<span class="nb">${open}</span>` : '';
 }
 const ini = n => esc(n.split(/\s+/).map(x => x[0]).slice(0,2).join('').toUpperCase());
@@ -154,7 +155,7 @@ function render(){
   const sib = ri ? ri.g[3].filter(seen) : [];
   const subnav = sib.length > 1 ? `<div class="subnav">${sib.map(c => `<a class="${c[0]===S.route?'on':''}" data-go="${c[0]}">${c[1]}</a>`).join('')}</div>` : '';
   m.innerHTML = `<div>${subnav}<div class="hd"><div><div class="bc">${crumb}${crumb?' › ':''}${esc(title)}</div><h2>${esc(title)}</h2></div><div class="ha">${allowed && v.act ? v.act(S.p) : ''}${back}</div></div>${v.d && allowed ? `<p class="desc">${v.d}</p>`:''}${body}</div>`;
-  document.title = title + ' · HRIntel';
+  document.title = title + ' · IntelliBI HRIntel';
   if(allowed && S.p.open && v.open){ const id = S.p.open; S.p = Object.assign({}, S.p); delete S.p.open; v.open(id); }
 }
 /* ---------- small components ---------- */
