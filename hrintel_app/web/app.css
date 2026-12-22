@@ -223,6 +223,27 @@ svg.ch{width:100%;height:auto;display:block}svg.ch text{font:11px Inter,"Segoe U
 /* organization tree */
 .tree,.tree ul{list-style:none;margin:0;padding:0}.tree ul{margin-left:18px;padding-left:14px;border-left:1px solid var(--line)}
 .tree li{margin:8px 0}.nd{display:inline-flex;align-items:center;gap:9px;border:1px solid var(--line);border-radius:10px;padding:6px 12px 6px 6px;background:#fff}
+/* Organization Structure as a top-down chart: the people a manager has side by side below them, joined by lines.
+   Wide levels scroll sideways; on a phone it stays the indented list above. */
+@media(min-width:760px){
+.org{overflow-x:auto;padding:4px 0 8px}
+.org .tree{display:flex;justify-content:center;width:max-content;min-width:100%;margin:0 auto}
+.org .tree ul{display:flex;justify-content:center;position:relative;margin:0;padding:22px 0 0;border:0}
+.org .tree li{position:relative;margin:0;padding:22px 6px 0;text-align:center;display:flex;flex-direction:column;align-items:center}
+.org .tree li::before,.org .tree li::after{content:'';position:absolute;top:0;right:50%;width:50%;height:22px;border-top:1.5px solid #b8c4d6}
+.org .tree li::after{right:auto;left:50%;border-left:1.5px solid #b8c4d6}
+.org .tree li:only-child::before,.org .tree li:only-child::after{display:none}
+.org .tree li:only-child{padding-top:0}
+.org .tree li:first-child::before,.org .tree li:last-child::after{border:0}
+.org .tree li:last-child::before{border-right:1.5px solid #b8c4d6;border-radius:0 8px 0 0}
+.org .tree li:first-child::after{border-radius:8px 0 0 0}
+.org .tree ul::before{content:'';position:absolute;top:0;left:50%;height:22px;border-left:1.5px solid #b8c4d6}
+.org .tree>li{padding-top:0}.org .tree>li::before,.org .tree>li::after{display:none}
+.org .nd{position:relative;z-index:1;text-align:left;max-width:240px;box-shadow:0 1px 2px rgba(16,24,40,.05)}
+.org .tree ul.lv{flex-direction:column;align-items:center;padding-top:12px}   /* a team without sub-teams: one below the other */
+.org .tree ul.lv::before{height:100%;z-index:0}
+.org .tree ul.lv>li{padding:10px 0 0}.org .tree ul.lv>li::before,.org .tree ul.lv>li::after{display:none}
+}
 .nd .ss{font-size:var(--fs-xs);color:var(--mut)}
 
 @media(max-width:1100px){.kg.six{grid-template-columns:repeat(3,minmax(0,1fr))}.g3{grid-template-columns:repeat(2,minmax(0,1fr))}}
