@@ -402,8 +402,9 @@ def main(argv=None) -> int:
     for key, names in (("inactive", a.inactive), ("confirmed_new", a.confirm)):
         if names:                                                        # kept in config.local.yaml (not in git)
             have = list(config_loader.get(f"onboarding.{key}", []) or [])
-            config_loader.save_local(f"onboarding.{key}", have + [n.strip() for n in names if n.strip() not in have])
-            log.info(f"onboarding.{key}: {', '.join(have + names)}")
+            now = have + [n for n in dict.fromkeys(x.strip() for x in names) if n and n not in have]
+            config_loader.save_local(f"onboarding.{key}", now)
+            log.info(f"onboarding.{key}: {', '.join(now)}")
     o = config_loader.get("onboarding", {}) or {}
     inactive = {str(n).strip().lower() for n in o.get("inactive") or []} | {clean_name(n).lower() for n in o.get("inactive") or []}
     confirmed = {clean_name(n).lower() for n in o.get("confirmed_new") or []}
@@ -413,13 +414,15 @@ def main(argv=None) -> int:
     sheet = [s for s in sheet if s["Employee Name"]]
     log.info(f"{len(sheet)} response(s) read")
 
-    if not BASE_FILE.exists():                                           # the owner-confirmed rows, kept once
-        for f in (IMPORT_FILE, Path.home() / "Downloads" / IMPORT_FILE.name):
-            if f.exists() and not made_here(f):                         # not a file this script wrote
-                BASE_FILE.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(f, BASE_FILE)
-                log.info(f"Prepared employees taken from {f}")
-                break
+    # the owner-confirmed rows: the prepared import file (output\real_data, or the newest download), kept in
+    # output\onboarding; a newer prepared file (for example a corrected one from Drive) replaces it
+    found = [f for f in [IMPORT_FILE, *(Path.home() / "Downloads").glob("HRIntel Employee Import*.xlsx")]
+             if f.exists() and not made_here(f)]                          # not a file this script wrote
+    newest = max(found, key=lambda f: f.stat().st_mtime, default=None)
+    if newest and (not BASE_FILE.exists() or newest.stat().st_mtime > BASE_FILE.stat().st_mtime):
+        BASE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(newest, BASE_FILE)
+        log.info(f"Prepared employees taken from {newest}")
     base = read_book(BASE_FILE)[1] if BASE_FILE.exists() else []
     for e in hrintel_people() if a.apply else []:                       # people already in HRIntel are known, not new
         if match(e, base)[1] != "sure":

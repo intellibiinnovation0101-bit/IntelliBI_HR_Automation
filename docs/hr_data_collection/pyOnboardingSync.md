@@ -45,7 +45,7 @@ One script keeps HRIntel's Employee Master in step with the onboarding response 
 - `output/real_data/HRIntel Employee Import.xlsx`: rebuilt on every run, with a **Review** sheet.
 - `output/onboarding/Onboarding sync report.xlsx`: the same plus what was filled, created or skipped in HRIntel.
 - `output/onboarding/prepared_base.xlsx`: the owner-confirmed rows, copied once from the prepared import file
-  (`output/real_data` or `Downloads`).
+  (`output/real_data` or the newest `HRIntel Employee Import*.xlsx` in `Downloads`); a newer prepared file replaces it.
 
 ## Left out on purpose
 
