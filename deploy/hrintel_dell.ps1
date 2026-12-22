@@ -76,9 +76,9 @@ with tempfile.TemporaryDirectory() as d:
     if ($files.Count -gt 25) { Info "   ... and $($files.Count - 25) more (see the log)" }
     if (-not $Yes) {
         if (-not (Confirm-YN "      Publish HRIntel $version to GitHub?")) { Undo-Stamp; Banner warn "NOT PUBLISHED (your choice)" @("Version number put back; nothing committed or pushed."); exit 0 }
-        if (-not $Description) { $Description = Ask "      Short description of the change" "" }
+        if (-not $Description) { $Description = Ask "      Short description of the change (optional, press Enter to skip)" "" }
     }
-    if (-not $Description) { $Description = "update" }
+    if (-not $Description) { $Description = "Release of " + (Get-Date -Format "dd-MMM-yyyy HH:mm") }
 
     Step "Publish"
     Invoke-Git add -A | Out-Null
