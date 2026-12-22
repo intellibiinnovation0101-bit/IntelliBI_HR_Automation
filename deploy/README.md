@@ -6,7 +6,7 @@ The same steps, menu and banners as SalesIntel's `deploy\` tools. HRIntel starts
 
 | PC | Do |
 |---|---|
-| Dell | Double-click `deploy\HRIntel_Deploy_Dell.bat`. Check the summary, press **Y** and type a short description. |
+| Dell | Double-click `deploy\HRIntel_Deploy_Dell.bat`. Check the summary, press **Y** to publish. The release is named by its version, as in SalesIntel. |
 | Office PC | Double-click `deploy\HRIntel_Deploy_OfficePC.bat` and click **Yes** for administrator. Press **Enter** (Deploy). |
 
 Both windows show numbered steps and end with a banner:

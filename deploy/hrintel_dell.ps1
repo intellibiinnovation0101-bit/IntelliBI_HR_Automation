@@ -1,6 +1,6 @@
 # HRIntel release from the Dell: pre-checks, blocking tests, version, boot test, approval, publish to GitHub.
 # Started by HRIntel_Deploy_Dell.bat. Same steps and banners as SalesIntel_Deploy_Dell.
-param([switch]$Check, [switch]$Yes, [string]$Description = "", [string]$Branch = "claude/project-thread-hnaerm")
+param([switch]$Check, [switch]$Yes, [string]$Branch = "claude/project-thread-hnaerm")
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "hrintel_common.ps1")
 $Root = Split-Path $PSScriptRoot -Parent
@@ -75,17 +75,15 @@ with tempfile.TemporaryDirectory() as d:
     $files | Select-Object -First 25 | ForEach-Object { Info "   $_" }
     if ($files.Count -gt 25) { Info "   ... and $($files.Count - 25) more (see the log)" }
     if (-not $Yes) {
-        if (-not (Confirm-YN "      Publish HRIntel $version to GitHub?")) { Undo-Stamp; Banner warn "NOT PUBLISHED (your choice)" @("Version number put back; nothing committed or pushed."); exit 0 }
-        if (-not $Description) { $Description = Ask "      Short description of the change (optional, press Enter to skip)" "" }
+        if (-not (Confirm-YN "`n  Publish this release to production?")) { Undo-Stamp; Banner warn "NOT PUBLISHED (your choice)" @("Version number put back; nothing committed or pushed."); exit 0 }
     }
-    if (-not $Description) { $Description = "Release of " + (Get-Date -Format "dd-MMM-yyyy HH:mm") }
 
     Step "Publish"
     Invoke-Git add -A | Out-Null
     $staged = @(Invoke-Git diff --cached --name-only)
     $bad = Get-PrivateFiles $staged
     if ($bad.Count) { Invoke-Git reset -q | Out-Null; throw "private files were about to be committed: $($bad -join ', ')" }
-    Invoke-Git commit -q -m "HRIntel $version - $Description" | Out-Null
+    Invoke-Git commit -q -m "HRIntel $version" | Out-Null
     $stamped = $false
     Ok "commit $(Invoke-Git rev-parse --short HEAD | Select-Object -Last 1)"
     $pushed = $false
@@ -95,7 +93,7 @@ with tempfile.TemporaryDirectory() as d:
     }
     if (-not $pushed) { throw "Could not push to GitHub. The commit is saved on this Dell; run this file again when the internet works." }
     Ok "pushed to GitHub ($Branch)"
-    Banner ok "PUBLISHED  HRIntel $version" @($Description, "On the Office PC: double-click deploy\HRIntel_Deploy_OfficePC.bat and press Enter (Deploy).")
+    Banner ok "PUBLISHED  HRIntel $version" @("On the Office PC: double-click deploy\HRIntel_Deploy_OfficePC.bat and press Enter (Deploy).")
     exit 0
 } catch {
     Fail $_.Exception.Message

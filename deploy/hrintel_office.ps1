@@ -202,9 +202,8 @@ try {
     }
 
     if ($edits.Count -and -not $interactive) { throw "$($edits.Count) hand-edited program file(s); an unattended run does not replace them. Run it by hand." }
-    $q = "      Deploy HRIntel $newVersion now? HRIntel will be down for about a minute."
-    if ($edits.Count) { $q = "      The $($edits.Count) hand-edited file(s) will be replaced; a copy is kept in the backup.`n$q" }
-    if ($interactive -and -not (Confirm-YN $q)) { Banner warn "NOT DEPLOYED (your choice)" @("Nothing was changed."); exit 0 }
+    if ($edits.Count -and $interactive -and -not (Confirm-YN "  $($edits.Count) hand-edited HRIntel file(s) will be replaced (a copy is kept in the backup). Continue?")) { Banner warn "NOT DEPLOYED (your choice)" @("Nothing was changed. Ask Claude to take the hand edits into the code on the Dell first."); exit 0 }
+    if ($interactive -and -not (Confirm-YN "`n  Deploy $newVersion now? HRIntel will be down for about a minute.")) { Banner warn "NOT DEPLOYED (your choice)" @("Nothing was changed."); exit 0 }
 
     Step "Stop HRIntel (downtime starts)"
     $stopped = $true
