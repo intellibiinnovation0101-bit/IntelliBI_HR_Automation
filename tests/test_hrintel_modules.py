@@ -183,7 +183,7 @@ def test_salary_of_a_month(w):
     assert (r["gross"], r["paid"], r["earned"], r["pt"], r["pf"], r["net"]) == (27000, 28, 25200, 200, 0, 25000)
     w.do(7, "pay.profile", emp="IBI-0004", pf=True, esic=True, pt=False, tds=500)
     r = line(w)
-    assert (r["pf"], r["esic"], r["pt"], r["tds"]) == (1512, 0, 0, 500)                 # above the ESIC limit
+    assert (r["pf"], r["esic"], r["pt"], r["tds"]) == (3024, 0, 0, 500)                 # 24% of Basic; above the ESIC limit
     with w.engine.begin() as c:
         c.execute(insert(employee_salary).values(emp_id="IBI-0004", eff="2026-11-16", ctc=270 * 12 * 200, reason="Raise"))
     assert line(w)["gross"] == 40500                                                    # half the month at each salary

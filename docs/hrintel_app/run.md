@@ -39,7 +39,7 @@ The first start of the real application asks, on the computer where it runs, for
 ### Payroll, side by side with the existing salary sheet
 
 Run HRIntel beside the present sheet for at least two months. **Salary Processing > Compare With Salary Sheet** loads the net amounts of the sheet and shows each difference.
-PF (12% of Basic, at most ₹1,800), ESIC (0.75% up to ₹21,000 gross) and professional tax (₹200, ₹300 in February) are Draft rules (R-PAY-008 to 013) and are switched per employee; TDS is entered by Finance.
+PF (24% of Basic, at most ₹6,000, as in your salary sheet), ESIC (0.75% up to ₹21,000 gross) and professional tax (₹200, ₹300 in February) are Draft rules (R-PAY-008 to 013) and are switched per employee; TDS is entered by Finance.
 Let your accountant confirm these values before the first live month.
 
 ### What HRIntel never does by itself
