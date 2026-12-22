@@ -7,7 +7,7 @@ REM ==========================================================================
 setlocal
 cd /d "%~dp0"
 set REPO=https://github.com/intellibiinnovation0101-bit/IntelliBI_HR_Automation.git
-set BRANCH=feature/attendance-sql-load
+set BRANCH=claude/project-thread-hnaerm
 
 where git >nul 2>nul || (
   echo Git not found - installing Git with winget...
@@ -20,6 +20,6 @@ if not exist ".git" (
 )
 echo Getting the latest code (%BRANCH%)...
 git fetch -q origin %BRANCH% || (echo. & echo Could not reach GitHub. Check the internet / GitHub login and try again. & pause & exit /b 1)
-git checkout -q -f -B %BRANCH% origin/%BRANCH% || (echo Could not update the code. & pause & exit /b 1)
+git checkout -q -B %BRANCH% origin/%BRANCH% || (echo Could not update the code. & pause & exit /b 1)
 
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\setup_hr.ps1"
