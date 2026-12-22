@@ -50,6 +50,7 @@ IMPORT_FILE = ROOT / "output" / "real_data" / "HRIntel Employee Import.xlsx"
 BASE_FILE = ROOT / "output" / "onboarding" / "prepared_base.xlsx"      # the owner-confirmed rows, kept once
 REPORT_FILE = ROOT / "output" / "onboarding" / "Onboarding sync report.xlsx"
 EMPTY = {"", "na", "n/a", "-", "--", "nil", "none", "unavailable", "not applicable", "same", "."}
+COMPANY_DOMAIN = "intellibiinnovationstechnologies.in"    # official e-mails; one on another domain is corrected to it
 UPPER = {"seo", "hr", "b2b", "b2c", "it", "ceo", "cto", "coo", "cfo", "qa", "ui", "ux", "bd", "mis", "kt", "ai", "ml", "sem", "smm", "ppc"}
 
 # sheet column -> HRIntel import column (only what HRIntel has a place for)
@@ -308,7 +309,7 @@ def write_import(path: Path, head: list, rows: list, review: list, filled: list 
 
 def apply(rows: list, log) -> list:
     """Into HRIntel's database: empty fields of existing employees filled, the others created. Returns review lines."""
-    from sqlalchemy import select
+    from sqlalchemy import select, update
     from hrintel import employee_import
     from hrintel.access import Ctx
     from hrintel.schema import app_user, employee, employee_sensitive, open_engine
@@ -358,6 +359,16 @@ def apply(rows: list, log) -> list:
                     fill[f] = str(v).strip()
                 elif str(e.get(f)).strip().lower() != str(v).strip().lower() and f != "name":
                     review.append(("HRIntel value kept", e["name"], f"{k}: HRIntel has '{e.get(f)}', the sheet says '{v}'"))
+            new_mail = str(r.get("Official Email") or "").strip().lower()
+            if e.get("email") and new_mail.endswith("@" + COMPANY_DOMAIN) and not e["email"].endswith("@" + COMPANY_DOMAIN) \
+                    and new_mail != e["email"]:                          # a wrong official address (.com, a Gmail) is corrected
+                fill["email"] = new_mail
+                if c.execute(select(app_user.c.emp_id).where(app_user.c.email == new_mail, app_user.c.emp_id != e["id"])).first():
+                    fill.pop("email")
+                    review.append(("Not filled", e["name"], "Official Email: the .in address is another person's login"))
+                else:
+                    c.execute(update(app_user).where(app_user.c.emp_id == e["id"]).values(email=new_mail))   # the login follows
+                    review.append(("Official Email corrected", e["name"], f"{e['email']} -> {new_mail}"))
             if r.get("Employee Name") and e["name"] != r["Employee Name"] and clean_name(e["name"]) == r["Employee Name"]:
                 fill["name"] = r["Employee Name"]                       # the same person, written First Last
             if fill:
