@@ -23,7 +23,7 @@ if (-not $Mode) {
     } else { $Mode = "deploy" }
 }
 $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
-Start-Ui "HRIntel deployment - Office PC ($Mode)" $(switch ($Mode) { "check" { 3 } "rollback" { 6 } default { 10 } }) (Join-Path $BackupRoot "logs\officepc_${stamp}_$Mode.log")
+Start-Ui "HRIntel deployment - Office PC ($Mode)" $(switch ($Mode) { "check" { 3 } "rollback" { 6 } default { 9 } }) (Join-Path $BackupRoot "logs\officepc_${stamp}_$Mode.log")
 
 $py = Join-Path $Root ".venv\Scripts\python.exe"
 $startBat = Join-Path $Root "Start HRIntel.bat"
@@ -42,23 +42,40 @@ function Get-ReleaseOf([string]$rev) {
     if ($LASTEXITCODE -or -not $j) { return "dev" }
     try { return "$((($j -join "`n") | ConvertFrom-Json).version)" } catch { return "dev" }
 }
+$TaskName = "IntelliBI HRIntel Server"          # automatic start-up, the same as SalesIntel and OperationsIntel
+function Get-HRTask { Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue }
 function Stop-HRIntel([int]$port) {
-    $pids = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique)
-    foreach ($p in $pids) {
-        $proc = Get-CimInstance Win32_Process -Filter "ProcessId = $p" -ErrorAction SilentlyContinue
-        if (-not $proc -or "$($proc.CommandLine)" -notmatch 'hrintel_app') { throw "Port $port is used by another program (process $p), not HRIntel. Nothing was stopped." }
-        $parent = Get-CimInstance Win32_Process -Filter "ProcessId = $($proc.ParentProcessId)" -ErrorAction SilentlyContinue
-        Stop-Process -Id $p -Force
-        if ($parent -and "$($parent.CommandLine)" -match 'Start HRIntel\.bat') { Stop-Process -Id $parent.ProcessId -Force -ErrorAction SilentlyContinue }
-        Ok "HRIntel stopped (process $p)"
+    foreach ($c in @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)) {
+        $proc = Get-CimInstance Win32_Process -Filter "ProcessId = $($c.OwningProcess)" -ErrorAction SilentlyContinue
+        if (-not $proc -or "$($proc.CommandLine)" -notmatch 'hrintel_app') { throw "Port $port is used by another program (process $($c.OwningProcess)), not HRIntel. Nothing was stopped." }
     }
-    if (-not $pids.Count) { Info "HRIntel was not running" }
+    if (Get-HRTask) {
+        # pause automatic start-up so its watchdog cannot bring HRIntel back during the update
+        Disable-ScheduledTask -TaskName $TaskName | Out-Null
+        Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+        Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*hrintel_app*server_watchdog.ps1*' } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Ok "automatic start-up paused"
+    }
+    $procs = @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object { "$($_.CommandLine)" -like '*hrintel_app*run.py*' -and "$($_.CommandLine)" -notlike '*--demo*' })
+    foreach ($pr in $procs) {
+        $parent = Get-CimInstance Win32_Process -Filter "ProcessId = $($pr.ParentProcessId)" -ErrorAction SilentlyContinue
+        Stop-Process -Id $pr.ProcessId -Force -ErrorAction SilentlyContinue
+        if ($parent -and "$($parent.CommandLine)" -match 'Start HRIntel\.bat') { Stop-Process -Id $parent.ProcessId -Force -ErrorAction SilentlyContinue }
+    }
+    if ($procs.Count) { Ok "HRIntel stopped" } else { Info "HRIntel was not running" }
     for ($i = 0; $i -lt 20 -and (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
 }
 function Start-HRIntel([int]$port) {
-    Start-Process -FilePath "cmd.exe" -ArgumentList "/c", "`"`"$startBat`" --no-browser`"" -WorkingDirectory $Root -WindowStyle Minimized | Out-Null
-    for ($i = 0; $i -lt 60; $i++) { Start-Sleep -Seconds 2; $h = Get-Health $port; if ($h) { return $h } }
-    throw "HRIntel did not answer on port $port within 2 minutes (see logs\hrintel.log)."
+    if ((Get-HRTask) -and (Test-Path (Join-Path $Root "hrintel_app\packaging\server_watchdog.ps1"))) {
+        Enable-ScheduledTask -TaskName $TaskName | Out-Null
+        Start-ScheduledTask -TaskName $TaskName
+        Ok "automatic start-up on again (task '$TaskName')"
+    } elseif (-not (Get-Health $port)) {
+        Start-Process -FilePath "cmd.exe" -ArgumentList "/c", "`"`"$startBat`" --no-browser`"" -WorkingDirectory $Root -WindowStyle Minimized | Out-Null
+    }
+    for ($i = 0; $i -lt 60; $i++) { $h = Get-Health $port; if ($h) { return $h }; Start-Sleep -Seconds 2 }
+    throw "HRIntel did not answer on port $port within 2 minutes (see logs\hrintel_watchdog.log and logs\hrintel.log)."
 }
 function Install-Packages {
     if (-not (Test-Path $py)) {
@@ -86,13 +103,14 @@ print('host', h['host'], '| port', h.get('port', 8620), '| attendance', h['atten
     if ($LASTEXITCODE) { throw "config\config.local.yaml could not be written." }
     Ok "$o"
     if (-not (Test-Path (Join-Path $Root "credentials\service_account.json"))) { Warn "credentials\service_account.json is missing: attendance cannot be read from Drive." }
-    try {
-        $act = New-ScheduledTaskAction -Execute "cmd.exe" -Argument ('/c start "HRIntel" /min "' + $startBat + '" --no-browser') -WorkingDirectory $Root
-        $trg = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
-        $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0
-        Register-ScheduledTask -TaskName "IntelliBI HRIntel" -Action $act -Trigger $trg -Settings $set -Force | Out-Null
-        Ok "starts when $env:USERNAME signs in (task 'IntelliBI HRIntel')"
-    } catch { Warn "the sign-in task could not be created: $($_.Exception.Message)" }
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if (-not $admin) { Warn "not an administrator window: automatic start-up was not set up (run hrintel_app\packaging\Install Auto-Start.bat)"; return }
+    $ErrorActionPreference = "Continue"
+    $o = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root "hrintel_app\packaging\install_autostart.ps1") 2>&1 | ForEach-Object { "$_" }
+    $rc = $LASTEXITCODE; $ErrorActionPreference = "Stop"
+    Add-Content $script:LogFile ($o | ForEach-Object { "           autostart: $_" }) -Encoding UTF8
+    if ($rc) { throw "Automatic start-up could not be set up: $(($o | Select-Object -Last 2) -join ' ')" }
+    Ok "automatic start-up: task '$TaskName' (at boot without login, at logon, every 5 min; watchdog restarts HRIntel), firewall, power settings"
 }
 function Test-Deployed([int]$port, [string]$want, [string]$dbFile, [long]$dbSize) {
     $h = Get-Health $port
@@ -127,6 +145,10 @@ $dbFile = if (Get-Cfg "database_url" "") { "" } else { Join-Path $Root "data\hri
 $oldCommit = ""; $oldVersion = "none"; $backupDir = ""; $changed = $false; $stopped = $false
 try {
     Step "Pre-checks"
+    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($Mode -ne "check" -and -not $isAdmin) { throw "Run this as administrator (HRIntel starts automatically as a Windows task, like SalesIntel)." }
+    if ($isAdmin) { Ok "administrator" }
+    if (Get-HRTask) { Ok "automatic start-up task '$TaskName' is installed" } else { Info "automatic start-up is not installed yet (this deployment sets it up)" }
     $ErrorActionPreference = "Continue"; $head = & git rev-parse -q --verify HEAD 2>$null; $ErrorActionPreference = "Stop"
     if ($head) { $oldCommit = "$head".Substring(0, 7); $oldVersion = Get-ReleaseOf "HEAD"; Ok "installed: HRIntel $oldVersion ($oldCommit)" } else { Info "first installation in $Root" }
     $h = Get-Health $port
@@ -211,7 +233,7 @@ try {
     Ok "code at $newCommit; data\, output\, credentials\ and settings untouched"
 
     Step "Python packages"; Install-Packages
-    Step "Settings for the office network"; Set-OfficeSettings
+    Step "Settings for the office network and automatic start-up"; Set-OfficeSettings
     Step "Start HRIntel"; $null = Start-HRIntel $port; Ok "started"
     Step "Post-deployment checks"; Test-Deployed $port $newVersion $dbFile $dbSize
 

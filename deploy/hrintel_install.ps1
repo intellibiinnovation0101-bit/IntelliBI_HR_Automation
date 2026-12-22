@@ -35,15 +35,10 @@ if (-not (Test-Path credentials\service_account.json)) { Write-Host "      !! cr
 Step "4/6 Automatic tests"
 & $py -m pytest -q -p no:cacheprovider tests 2>&1 | Select-Object -Last 1
 
-Step "5/6 Start HRIntel when this user signs in"
-$bat = Join-Path $Root "Start HRIntel.bat"
-try {
-    $act = New-ScheduledTaskAction -Execute "cmd.exe" -Argument ('/c start "HRIntel" /min "' + $bat + '" --no-browser') -WorkingDirectory $Root
-    $trg = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
-    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0
-    Register-ScheduledTask -TaskName "IntelliBI HRIntel" -Action $act -Trigger $trg -Settings $set -Force | Out-Null
-    Write-Host "      Task 'IntelliBI HRIntel' created."
-} catch { Write-Host "      !! The sign-in task could not be created ($($_.Exception.Message)); start HRIntel with Start HRIntel.bat." -ForegroundColor Yellow }
+Step "5/6 Start HRIntel automatically (like SalesIntel and OperationsIntel)"
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($admin) { & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root "hrintel_app\packaging\install_autostart.ps1") }
+else { Write-Host "      !! Not an administrator window. Run hrintel_app\packaging\install_autostart.ps1 in PowerShell started as administrator." -ForegroundColor Yellow }
 
 Step "6/6 Other PCs in the office"
 $port = (& $py -c "import sys; sys.path[:0]=['common']; import config_loader as c; print((c.get('hrintel',{}) or {}).get('port',8620))").Trim()

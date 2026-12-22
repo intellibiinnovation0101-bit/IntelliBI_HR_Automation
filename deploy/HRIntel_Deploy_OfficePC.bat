@@ -10,6 +10,14 @@ REM  data\ (the HRIntel database), output\, credentials\ and the settings are
 REM  never deleted; hand-edited program files are saved in the backup first.
 REM ==========================================================================
 setlocal
+title IntelliBI HRIntel - Office PC deployment
+net session >nul 2>&1
+if %errorlevel% equ 0 goto :admin
+echo.
+echo  This step needs administrator permission. A Windows prompt will appear - click Yes.
+powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -ArgumentList '%* ' -Verb RunAs"
+exit /b
+:admin
 set REPO=https://github.com/intellibiinnovation0101-bit/IntelliBI_HR_Automation.git
 set BRANCH=claude/project-thread-hnaerm
 REM the HR Automation folder: this folder, or its parent when this file is in deploy\
