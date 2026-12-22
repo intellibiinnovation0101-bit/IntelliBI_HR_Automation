@@ -40,12 +40,21 @@ One script keeps HRIntel's Employee Master in step with the onboarding response 
    (or "Is Active Employee (Y/N)" = N in the sheet). Both lists are kept in `config/config.local.yaml`, not in git.
 6. Bank name, account number and IFSC go into HRIntel's protected (encrypted) fields only.
 
+## Check what HRIntel has
+
+```powershell
+.venv\Scripts\python.exe hr_data_collection\pyOnboardingSync.py --check
+```
+
+Lists every active employee with how many fields are filled and which are missing (field names only, never values).
+Every `--apply` run does the same; it is also the **Check** sheet of the report.
+
 ## Output (git-ignored)
 
 - `output/real_data/HRIntel Employee Import.xlsx`: rebuilt on every run, with a **Review** sheet.
 - `output/onboarding/Onboarding sync report.xlsx`: the same plus what was filled, created or skipped in HRIntel.
 - `output/onboarding/prepared_base.xlsx`: the owner-confirmed rows, copied once from the prepared import file
-  (`output/real_data` or the newest `HRIntel Employee Import*.xlsx` in `Downloads`); a newer prepared file replaces it.
+  (`output/real_data`, or the newest `HRIntel Employee Import*.xlsx` in `Downloads`, also a complete one this script made); a newer prepared file replaces it.
 
 ## Left out on purpose
 

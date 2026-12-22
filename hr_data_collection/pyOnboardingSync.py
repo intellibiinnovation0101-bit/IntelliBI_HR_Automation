@@ -22,6 +22,7 @@
  Usage   : python hr_data_collection\\pyOnboardingSync.py            (review: rebuilds the import file only)
            python hr_data_collection\\pyOnboardingSync.py --apply    (also writes into HRIntel)
            python hr_data_collection\\pyOnboardingSync.py --inactive "Full Name" --confirm "Full Name"
+           python hr_data_collection\\pyOnboardingSync.py --check     (per employee: which fields HRIntel has, no values)
 ================================================================================
 """
 from __future__ import annotations
@@ -273,7 +274,7 @@ def merge(base: list, sheet: list, inactive: set, confirmed: set) -> tuple:
 
 
 # ── writing ───────────────────────────────────────────────────────────────────
-def write_import(path: Path, head: list, rows: list, review: list) -> None:
+def write_import(path: Path, head: list, rows: list, review: list, filled: list = ()) -> None:
     from openpyxl import Workbook
     sys.path.insert(0, str(ROOT / "hrintel_app"))
     from hrintel.employee_import import COLUMNS
@@ -294,6 +295,11 @@ def write_import(path: Path, head: list, rows: list, review: list) -> None:
     rv.append(["Left out on purpose", "", ", ".join(LEFT_OUT)])
     for w, c in zip((34, 28, 110), "ABC"):
         rv.column_dimensions[c].width = w
+    if filled:
+        ck = wb.create_sheet("Check")
+        ck.append(["Employee", "Employee ID", "Filled", "Missing"])
+        for line in filled:
+            ck.append(list(line))
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp.xlsx")
     wb.save(tmp)
@@ -398,6 +404,42 @@ def apply(rows: list, log) -> list:
     return review
 
 
+CHECK = (("Official Email", "email"), ("Personal Email", "personal_email"), ("Contact Number", "phone"), ("Date Of Birth", "dob"),
+         ("Biometric ID", "bio"), ("Reporting Manager", "mgr"), ("Department", "dept"), ("Designation", "desig"),
+         ("Emergency Contact Name", "emg_name"), ("Emergency Contact Relationship", "emg_rel"), ("Emergency Contact Number", "emg_phone"))
+SENS_CHECK = (("Bank Name", "bank_name"), ("Account Number", "bank_account"), ("IFSC", "ifsc"), ("PAN", "pan"), ("UAN", "uan"),
+              ("PF Number", "pf_no"), ("ESIC", "esic"))
+
+
+def check(log) -> list:
+    """Per active employee in HRIntel: which fields are filled and which are missing. Field names only, never values."""
+    from sqlalchemy import select
+    from hrintel.schema import employee, employee_salary, employee_sensitive, open_engine, pay_profile
+    cfg = config_loader.get("hrintel", {}) or {}
+    db = ROOT / "data" / "hrintel.db"
+    if not cfg.get("database_url") and not db.exists():
+        log.info("Check: HRIntel has no database here yet")
+        return []
+    out = []
+    with open_engine(cfg.get("database_url") or f"sqlite:///{db.as_posix()}").connect() as c:
+        sens = {r["emp_id"]: r for r in c.execute(select(employee_sensitive)).mappings()}
+        ctc = {r for r, in c.execute(select(employee_salary.c.emp_id))}
+        pf = {r for r, in c.execute(select(pay_profile.c.emp_id))}
+        for e in c.execute(select(employee).where(employee.c.status != "Relieved").order_by(employee.c.id)).mappings():
+            have, miss = [], []
+            for label, f in CHECK:
+                (have if e[f] else miss).append(label)
+            for label, f in SENS_CHECK:
+                (have if (sens.get(e["id"]) or {}).get(f) else miss).append(label)
+            (have if e["id"] in ctc else miss).append("Annual CTC")
+            (have if e["id"] in pf else miss).append("PF Deducted")
+            out.append((e["name"], e["id"], len(have), ", ".join(miss) or "nothing"))
+    log.info(f"Check: {len(out)} employee(s) in HRIntel (fields filled of {len(CHECK) + len(SENS_CHECK) + 2}; missing)")
+    for n, i, k, m in out:
+        log.info(f"  {n} ({i}): {k} filled; missing: {m}")
+    return out
+
+
 def hrintel_people() -> list:
     """HRIntel's employees as import rows (name, e-mails, mobile, Biometric ID), for matching."""
     from sqlalchemy import select
@@ -429,6 +471,7 @@ def main(argv=None) -> int:
     ap.add_argument("--csv", help="read an export of the response sheet instead of Google Sheets")
     ap.add_argument("--apply", action="store_true", help="also write into HRIntel's database")
     ap.add_argument("--inactive", action="append", default=[], metavar="NAME", help="remember a person as inactive (never added)")
+    ap.add_argument("--check", action="store_true", help="show, per employee in HRIntel, which fields are filled (no values)")
     ap.add_argument("--confirm", action="append", default=[], metavar="NAME", help="remember a new person as confirmed (added on --apply)")
     a = ap.parse_args(argv)
     log = get_logger(SCRIPT)
@@ -449,8 +492,8 @@ def main(argv=None) -> int:
 
     # the owner-confirmed rows: the prepared import file (output\real_data, or the newest download), kept in
     # output\onboarding; a newer prepared file (for example a corrected one from Drive) replaces it
-    found = [f for f in [IMPORT_FILE, *(Path.home() / "Downloads").glob("HRIntel Employee Import*.xlsx")]
-             if f.exists() and not made_here(f)]                          # not a file this script wrote
+    found = [f for f in [IMPORT_FILE] if f.exists() and not made_here(f)]   # not the file this script rebuilds here
+    found += list((Path.home() / "Downloads").glob("HRIntel Employee Import*.xlsx"))   # a download is always taken
     newest = max(found, key=lambda f: f.stat().st_mtime, default=None)
     if newest and (not BASE_FILE.exists() or newest.stat().st_mtime > BASE_FILE.stat().st_mtime):
         BASE_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -459,13 +502,14 @@ def main(argv=None) -> int:
     base = read_book(BASE_FILE)[1] if BASE_FILE.exists() else []
     for e in hrintel_people() if a.apply else []:                       # people already in HRIntel are known, not new
         if match(e, base)[1] != "sure":
-            base.append(e)
+            base.append(dict(e, _db=True))
     rows, review = merge(base, sheet, inactive, confirmed)
-    write_import(IMPORT_FILE, [], rows, review)
+    write_import(IMPORT_FILE, [], [r for r in rows if not r.get("_db")], review)
     log.info(f"Import file rebuilt: {len(rows)} employee(s), {len(review)} review line(s)")
     if a.apply:
         review += apply(rows, log)
-    write_import(REPORT_FILE, [], rows, review)
+    filled = check(log) if (a.apply or a.check) else []
+    write_import(REPORT_FILE, [], [r for r in rows if not r.get("_db")], review, filled)
     for w in sorted({r[0] for r in review}):
         log.info(f"  {w}: {sum(1 for r in review if r[0] == w)}")
     log.info(f"===== {SCRIPT} end: OK =====")
