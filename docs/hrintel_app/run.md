@@ -50,15 +50,40 @@ It does not end an employment or issue a warning without the approvals of the wo
 ## Office PC (production)
 
 HRIntel runs on the office PC that holds the attendance database; the Dell is for development.
-`Deploy HRIntel.bat` (script `scripts/deploy_hrintel.ps1`) gets the code, installs the packages, sets `host: 0.0.0.0` and `attendance_source: drive`
-in `config/config.local.yaml`, runs the tests and starts HRIntel at every sign-in. Run it again for each update; data, settings and credentials stay.
+The files are in `deploy\` (see [deploy/README.md](../../deploy/README.md)): `HRIntel_Deploy_Dell.bat` sends the code from the Dell,
+`HRIntel_Deploy_OfficePC.bat` gets it on the office PC and installs it (`deploy\hrintel_install.ps1`: packages, `host: 0.0.0.0`, attendance from Drive,
+tests, start at every sign-in). Run it again for each update; data, settings, credentials and hand-edited files stay.
 
-The first time, the batch file is not on the office PC yet. In Command Prompt, in the HR Automation folder:
+The first time, or when the batch file cannot run, type these in **Command Prompt** on the office PC.
+
+If the HR Automation folder already exists (local changes are kept; git stops instead of overwriting them):
 
 ```
+cd /d C:\Users\pc\PycharmProjects\IntelliBI_HR_Automation
 git fetch origin claude/project-thread-hnaerm
 git checkout -B claude/project-thread-hnaerm origin/claude/project-thread-hnaerm
-"Deploy HRIntel.bat"
+```
+
+If it does not exist yet:
+
+```
+cd /d C:\Users\pc\PycharmProjects
+git clone -b claude/project-thread-hnaerm https://github.com/intellibiinnovation0101-bit/IntelliBI_HR_Automation.git
+cd IntelliBI_HR_Automation
+```
+
+Then install and start:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File deploy\hrintel_install.ps1
+.venv\Scripts\python.exe hrintel_app\run.py
+```
+
+If PowerShell scripts are blocked too, install by hand instead of the `powershell` line:
+
+```
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 Then, on the office PC itself: open <http://localhost:8620>, create the first login, and import the employee file under **Employees > Employee Master > Import From Excel**.

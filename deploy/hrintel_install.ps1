@@ -1,5 +1,5 @@
 # HRIntel on the office PC: latest code, packages, settings for the office network, start at sign-in.
-# Started by "Deploy HRIntel.bat". Run again for every update; data, settings and credentials are kept.
+# Started by deploy\HRIntel_Deploy_OfficePC.bat. Run again for every update; data, settings and credentials are kept.
 param([string]$Branch = "claude/project-thread-hnaerm")
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -51,4 +51,4 @@ $ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Wher
 Write-Host "      Other PCs open http://${ip}:$port . Allow the port once, in PowerShell started as administrator:"
 Write-Host "      New-NetFirewallRule -DisplayName 'HRIntel' -Direction Inbound -Protocol TCP -LocalPort $port -Profile Private -Action Allow"
 Write-Host ""
-Write-Host "DEPLOYED. Start HRIntel.bat opens it now. The first login is created on this PC." -ForegroundColor Green
+Write-Host "DEPLOYED. Start HRIntel.bat (in the HR Automation folder) opens it now. The first login is created on this PC." -ForegroundColor Green

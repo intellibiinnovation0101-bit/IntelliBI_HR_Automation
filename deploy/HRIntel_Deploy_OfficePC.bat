@@ -1,18 +1,21 @@
 @echo off
 REM ==========================================================================
-REM  Pull HRIntel.bat - office PC. Gets the latest HRIntel code from GitHub and
-REM  installs it (Deploy HRIntel). Works the first time too: put this file in
-REM  the HR Automation folder (or an empty folder) and double-click it.
+REM  HRIntel_Deploy_OfficePC.bat - office PC. Gets the latest HRIntel code from
+REM  GitHub and installs it. Lives in deploy\ of the HR Automation folder. The
+REM  first time, copy it into the HR Automation folder (or an empty folder).
 REM  Local changes, credentials, data\ (the HRIntel database), output\ and
 REM  config\config.local.yaml are never overwritten or deleted.
 REM ==========================================================================
 setlocal
 REM run a copy, so that updating this file does not disturb the running one
-if /i not "%~1"=="--run" (
-  copy /y "%~f0" "%TEMP%\Pull HRIntel (running).bat" >nul
-  call "%TEMP%\Pull HRIntel (running).bat" --run "%~dp0."
-  exit /b
-)
+if /i "%~1"=="--run" goto run
+REM the HR Automation folder: this folder, or its parent when this file is in deploy\
+set "HERE=%~dp0."
+if not exist "%~dp0.git" if exist "%~dp0..\.git" set "HERE=%~dp0.."
+copy /y "%~f0" "%TEMP%\HRIntel_Deploy_OfficePC (running).bat" >nul
+call "%TEMP%\HRIntel_Deploy_OfficePC (running).bat" --run "%HERE%" "%~f0"
+exit /b
+:run
 cd /d "%~2"
 set REPO=https://github.com/intellibiinnovation0101-bit/IntelliBI_HR_Automation.git
 set BRANCH=claude/project-thread-hnaerm
@@ -43,7 +46,7 @@ if defined DIRTY (
   pause & exit /b 1
 )
 REM this file itself, when it was copied here by hand, is replaced by the one in git
-git ls-files --error-unmatch "Pull HRIntel.bat" >nul 2>nul || del /q "Pull HRIntel.bat" 2>nul
+if /i "%~dp3"=="%CD%\" (git ls-files --error-unmatch "%~nx3" >nul 2>nul || del /q "%~nx3" 2>nul)
 git checkout -q -B %BRANCH% origin/%BRANCH% || (
   echo.
   echo The update would overwrite files that exist here but are not in git. Nothing was changed.
@@ -53,5 +56,5 @@ git checkout -q -B %BRANCH% origin/%BRANCH% || (
 echo Code is up to date:
 git log -1 --format="   %%h  %%cd  %%s" --date=format:"%%d %%b %%Y %%H:%%M"
 
-powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\deploy_hrintel.ps1" -Branch %BRANCH%
+powershell -NoProfile -ExecutionPolicy Bypass -File "deploy\hrintel_install.ps1" -Branch %BRANCH%
 pause
