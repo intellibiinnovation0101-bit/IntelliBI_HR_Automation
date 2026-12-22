@@ -146,9 +146,33 @@ def clean_row(r: dict) -> dict:
 
 
 # ── reading ───────────────────────────────────────────────────────────────────
+AGAIN = ("Download it again in Google Sheets (File > Download > Comma-separated values) and do not open it in Excel "
+         "before running this script.")
+
+
 def read_csv(path: str) -> list:
-    with open(path, newline="", encoding="utf-8-sig") as fh:
-        return list(csv.DictReader(fh))
+    """A CSV exactly as Google Sheets gives it. A file saved again by Excel is refused: Excel rewrites the encoding and can
+    turn long numbers (account numbers, mobiles) into 1.23E+13 or round them."""
+    path = str(path or "").strip().strip('"')
+    if not path:
+        raise SystemExit("No CSV file was given (--csv is empty). Check that the onboarding CSV is in Downloads. " + AGAIN)
+    if not os.path.isfile(path):
+        raise SystemExit(f"The CSV file was not found: {path}")
+    data = open(path, "rb").read()
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise SystemExit("This CSV is not the file Google Sheets gives: it was saved again in another program (probably "
+                         "Excel), which can damage account numbers, mobile numbers and dates. " + AGAIN) from None
+    rows = list(csv.DictReader(io.StringIO(text, newline="")))
+    if not rows or "Full Name (As per Government ID)" not in (rows[0].keys()):
+        raise SystemExit("This CSV is not the onboarding response sheet (no column 'Full Name (As per Government ID)'). " + AGAIN)
+    for col in ("Account Number", "Mobile Number", "Alternative Mobile Number", "Emergency Contact Number"):
+        bad = [i + 2 for i, r in enumerate(rows) if re.fullmatch(r"\s*-?\d+(\.\d+)?[eE][+-]?\d+\s*", r.get(col) or "")]
+        if bad:
+            raise SystemExit(f"The column '{col}' has numbers written like 1.23E+13 (rows {', '.join(map(str, bad[:5]))}), so "
+                             f"digits are lost. " + AGAIN)
+    return rows
 
 
 def read_sheet(sheet_id: str) -> list:
@@ -156,7 +180,8 @@ def read_sheet(sheet_id: str) -> list:
     from googleapiclient.discovery import build
     sa = os.environ.get("GOOGLE_SERVICE_ACCOUNT_FILE", "")
     if not sa or not os.path.exists(sa):
-        raise SystemExit(f"No Google service-account key at {sa or 'credentials/service_account.json'}.")
+        raise SystemExit(f"No Google service-account key at {sa or 'credentials/service_account.json'}, so the sheet cannot be "
+                         "read directly. Download the sheet as CSV and run with --csv <file>.")
     who = str(config_loader.get("google_drive.impersonate", "") or "")
     creds = service_account.Credentials.from_service_account_file(sa, scopes=["https://www.googleapis.com/auth/drive"])
     if who:
@@ -496,7 +521,7 @@ def main(argv=None) -> int:
     inactive = {str(n).strip().lower() for n in o.get("inactive") or []} | {clean_name(n).lower() for n in o.get("inactive") or []}
     confirmed = {clean_name(n).lower() for n in o.get("confirmed_new") or []}
 
-    raw = read_csv(a.csv) if a.csv else read_sheet(str(o.get("sheet_id") or ""))
+    raw = read_csv(a.csv) if a.csv is not None else read_sheet(str(o.get("sheet_id") or ""))
     sheet = [clean_row(r) for r in raw]
     sheet = [s for s in sheet if s["Employee Name"]]
     log.info(f"{len(sheet)} response(s) read")

@@ -52,3 +52,18 @@ def test_merge_keeps_confirmed_values_and_lists_the_rest():
     m["Department"] = "Sales"
     rows, review = onb.merge(base, [m], set(), {"meena joshi"})
     assert rows[-1]["Employee Name"] == "Meena Joshi" and rows[-1]["Branch"] == "Pune"
+
+
+def test_csv_saved_by_excel_is_refused(tmp_path):
+    import pytest
+    head = "Full Name (As per Government ID),Account Number,Mobile Number\n"
+    for body, enc, why in [("Ravi — Sharma,12345678901234,9876543210\n", "cp1252", "not the file Google Sheets gives"),
+                           ("Ravi Sharma,1.23457E+13,9876543210\n", "utf-8", r"1\.23E\+13"), ("", "utf-8", "not the onboarding")]:
+        f = tmp_path / "x.csv"
+        f.write_bytes((head if body or why != "not the onboarding" else "a,b\n").encode(enc) + body.encode(enc))
+        with pytest.raises(SystemExit, match=why):
+            onb.read_csv(str(f))
+    with pytest.raises(SystemExit, match="No CSV"):
+        onb.read_csv("")
+    f.write_text(head + "Ravi Sharma,12345678901234,9876543210\n", encoding="utf-8")
+    assert onb.read_csv(str(f))[0]["Account Number"] == "12345678901234"
