@@ -508,3 +508,17 @@ def test_a_director_named_by_their_email_is_shown_as_intellibi_director(w):
     assert names["IBI-0001"] == "IntelliBI Director" and names["IBI-0004"] == "someone@x In"
     with pytest.raises(Refuse, match="not an e-mail"):
         w.do(2, "emp.save", id="IBI-0005", name="a@b.in")
+
+
+def test_attendance_from_csvs_downloaded_from_google_sheets(tmp_path):
+    from hrintel import importer
+    head = "DeviceLogId,DeviceId,UserId,LogDate,_Source Table,_Loaded At\n"
+    (tmp_path / "DeviceLogs 2026 - 2026.csv").write_bytes(("\ufeff" + head + "1,1,7,2026-12-21 10:01:00,DeviceLogs_12_2026,x\n").encode("utf-8"))
+    (tmp_path / "DeviceLogs 2026 - 2026 (1).csv").write_text(head + "1,1,7,2026-12-21 10:01:00,DeviceLogs_12_2026,x\n", encoding="utf-8")
+    rows = importer.read_csv(tmp_path)
+    assert len(rows) == 2 and rows[0]["UserId"] == "7"
+    (tmp_path / "DeviceLogs bad.csv").write_bytes(("UserId,LogDate\n7,2026 \u2014 x\n").encode("cp1252"))
+    with pytest.raises(RuntimeError, match="Excel"):
+        importer.read_csv(tmp_path)
+    with pytest.raises(RuntimeError, match="not found"):
+        importer.read_csv(tmp_path / "nope")

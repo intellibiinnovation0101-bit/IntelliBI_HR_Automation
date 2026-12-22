@@ -18,10 +18,18 @@ from .schema import employee, raw_punch, sync_run
 
 
 def read_csv(folder: Path) -> list:
-    rows = []
-    for f in sorted(Path(folder).rglob("DeviceLogs*.csv")):
-        with open(f, newline="", encoding="utf-8") as fh:
-            rows += list(csv.DictReader(fh))
+    """The loader's --dry-run CSVs, or the "DeviceLogs <year>" sheets downloaded from Google Sheets as CSV
+    ("DeviceLogs 2026 - 2026.csv"). A file downloaded twice adds nothing: a punch is stored once."""
+    rows, folder = [], Path(os.path.expandvars(os.path.expanduser(str(folder))))
+    if not folder.is_dir():
+        raise RuntimeError(f"The attendance CSV folder was not found: {folder}")
+    for f in sorted(folder.rglob("DeviceLogs*.csv")):
+        try:
+            with open(f, newline="", encoding="utf-8-sig") as fh:
+                rows += list(csv.DictReader(fh))
+        except UnicodeDecodeError:
+            raise RuntimeError(f"{f.name} was saved again in another program (probably Excel). Download it again from "
+                               "Google Sheets (File > Download > Comma-separated values) and do not open it.") from None
     return rows
 
 
