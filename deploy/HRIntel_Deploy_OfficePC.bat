@@ -13,8 +13,7 @@ REM the HR Automation folder: this folder, or its parent when this file is in de
 set "HERE=%~dp0."
 if not exist "%~dp0.git" if exist "%~dp0..\.git" set "HERE=%~dp0.."
 copy /y "%~f0" "%TEMP%\HRIntel_Deploy_OfficePC (running).bat" >nul
-call "%TEMP%\HRIntel_Deploy_OfficePC (running).bat" --run "%HERE%" "%~f0"
-exit /b
+call "%TEMP%\HRIntel_Deploy_OfficePC (running).bat" --run "%HERE%" "%~f0" & exit /b
 :run
 cd /d "%~2"
 set REPO=https://github.com/intellibiinnovation0101-bit/IntelliBI_HR_Automation.git
@@ -45,8 +44,6 @@ if defined DIRTY (
   echo Send a screenshot of this window to Claude.
   pause & exit /b 1
 )
-REM this file itself, when it was copied here by hand, is replaced by the one in git
-if /i "%~dp3"=="%CD%\" (git ls-files --error-unmatch "%~nx3" >nul 2>nul || del /q "%~nx3" 2>nul)
 git checkout -q -B %BRANCH% origin/%BRANCH% || (
   echo.
   echo The update would overwrite files that exist here but are not in git. Nothing was changed.
