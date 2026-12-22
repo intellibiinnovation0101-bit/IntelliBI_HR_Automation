@@ -47,6 +47,23 @@ Let your accountant confirm these values before the first live month.
 It does not transfer money, file returns, sign an offer or send a WhatsApp message. "Sent", "signed", "paid" and "filed" are recorded by a person.
 It does not end an employment or issue a warning without the approvals of the workflow. Nobody approves their own request.
 
+## Office PC (production)
+
+HRIntel runs on the office PC that holds the attendance database; the Dell is for development.
+`Deploy HRIntel.bat` (script `scripts/deploy_hrintel.ps1`) gets the code, installs the packages, sets `host: 0.0.0.0` and `attendance_source: drive`
+in `config/config.local.yaml`, runs the tests and starts HRIntel at every sign-in. Run it again for each update; data, settings and credentials stay.
+
+The first time, the batch file is not on the office PC yet. In Command Prompt, in the HR Automation folder:
+
+```
+git fetch origin claude/project-thread-hnaerm
+git checkout -B claude/project-thread-hnaerm origin/claude/project-thread-hnaerm
+"Deploy HRIntel.bat"
+```
+
+Then, on the office PC itself: open <http://localhost:8620>, create the first login, and import the employee file under **Employees > Employee Master > Import From Excel**.
+Employee files with salaries are copied by hand (USB or your own Drive), never through git. E-mail stays in `log` mode until `credentials/hr_mail.json` holds the sender's login.
+
 ## Configuration (`config/config.yaml` > `hrintel`, machine overrides in `config/config.local.yaml`)
 
 | Key | Meaning |
