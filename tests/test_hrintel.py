@@ -522,3 +522,23 @@ def test_attendance_from_csvs_downloaded_from_google_sheets(tmp_path):
         importer.read_csv(tmp_path)
     with pytest.raises(RuntimeError, match="not found"):
         importer.read_csv(tmp_path / "nope")
+
+
+def test_drive_without_a_key_reads_the_downloaded_csvs_once(w, tmp_path, monkeypatch):
+    import threading
+    from hrintel import importer
+    monkeypatch.setenv("GOOGLE_SERVICE_ACCOUNT_FILE", str(tmp_path / "missing.json"))
+    folder = tmp_path / "dl"
+    folder.mkdir()
+    (folder / "DeviceLogs 2026 - 2026.csv").write_text("UserId,LogDate\n7,2026-12-21 10:01:00\n", encoding="utf-8")
+    cfg = dict(attendance_source="drive", csv_folder=str(folder), google_drive={})
+    out = importer.refresh(w.engine, cfg, threading.Lock())
+    assert out["inserted"] == 1
+    monkeypatch.setattr(importer, "read_drive", lambda cfg: [dict(UserId="7", LogDate="2026-12-21 10:01:00")])
+    assert importer.refresh(w.engine, cfg, threading.Lock())["inserted"] == 0      # the same punch from the sheets: not again
+    from hrintel.schema import sync_run
+    runs = w.get(select(sync_run).order_by(sync_run.c.id))
+    assert "No Google key" in runs[-2]["note"] and runs[-2]["mode"] == "CSV" and runs[-1]["mode"] == "Google Drive"
+    monkeypatch.setattr(importer, "read_drive", lambda cfg: (_ for _ in ()).throw(OSError("boom")))
+    with pytest.raises(RuntimeError, match="No Google key"):
+        importer.refresh(w.engine, dict(cfg, csv_folder=""), threading.Lock())

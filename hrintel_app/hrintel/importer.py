@@ -52,7 +52,20 @@ def read_drive(cfg: dict) -> list:
     return rows
 
 
-def store(c, rows: list, mode: str, covered: str = "") -> dict:
+def drive_problem(e: Exception) -> str:
+    """Why the Google sheets could not be read, in words for Integration Status."""
+    key = os.environ.get("GOOGLE_SERVICE_ACCOUNT_FILE", "")
+    if not key or not Path(key).is_file():
+        return "No Google key: save the service account key as credentials\\service_account.json and restart HRIntel."
+    t = str(e)
+    if "invalid_grant" in t or "Invalid JWT" in t or "account not found" in t.lower():
+        return "Google refused the key in credentials\\service_account.json (deleted or disabled). Create a new key and restart HRIntel."
+    if "403" in t or "404" in t or "not found" in t.lower():
+        return "The Google key works, but the attendance sheets could not be opened: share the DeviceLogs folder with the key's account (Viewer is enough). " + t[:200]
+    return "The Google sheets could not be read: " + t[:300]
+
+
+def store(c, rows: list, mode: str, covered: str = "", note: str = "") -> dict:
     """Insert the punches not seen before and rebuild only the days they touch."""
     started, seen, new, bad, loaded = clock.stamp(), set(), [], 0, covered
     known = {tuple(r) for r in c.execute(select(raw_punch.c.user_id, raw_punch.c.at))}
@@ -76,7 +89,8 @@ def store(c, rows: list, mode: str, covered: str = "") -> dict:
         c.execute(insert(raw_punch), new)
     before = c.execute(select(func.max(sync_run.c.coverage)).where(sync_run.c.status == "Completed")).scalar() or ""
     c.execute(insert(sync_run).values(started=started, finished=clock.stamp(), mode=mode, rows_read=len(rows), inserted=len(new),
-                                      status="Completed", coverage=loaded, note=f"{bad} row(s) without a valid user or time skipped" if bad else ""))
+                                      status="Completed", coverage=loaded,
+                                      note="; ".join(filter(None, [note, f"{bad} row(s) without a valid user or time skipped" if bad else ""]))[:500]))
     if not new and loaded <= before:
         return dict(read=len(rows), inserted=0, skipped=bad)
     process(c, None, min([n["at"][:10] for n in new] + [before[:10] or clock.today()]))
@@ -89,9 +103,20 @@ def refresh(engine, cfg: dict, lock) -> dict:
         return dict(read=0, inserted=0, skipped=0, off=True)
     started = clock.stamp()
     try:
-        rows = read_drive(cfg) if src == "drive" else read_csv(cfg["csv_folder"])
-        with lock, engine.begin() as c:
-            return store(c, rows, "Google Drive" if src == "drive" else "CSV")
+        mode, note = ("Google Drive", "") if src == "drive" else ("CSV", "")
+        if src == "drive":
+            try:
+                rows = read_drive(cfg)
+            except Exception as e:  # noqa: BLE001 — said in plain words; downloaded CSVs are read instead when a folder is set
+                note = drive_problem(e)
+                if not cfg.get("csv_folder"):
+                    raise RuntimeError(note) from None
+                rows, mode = read_csv(cfg["csv_folder"]), "CSV"
+                note += " Read the downloaded CSVs instead."
+        else:
+            rows = read_csv(cfg["csv_folder"])
+        with lock, engine.begin() as c:     # a punch already stored from a CSV is not stored again from the sheets
+            return store(c, rows, mode, note=note)
     except Exception as e:
         with lock, engine.begin() as c:
             c.execute(insert(sync_run).values(started=started, finished=clock.stamp(), mode=src, status="Failed", note=str(e)[:500]))
