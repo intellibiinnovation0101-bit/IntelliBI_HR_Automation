@@ -101,6 +101,29 @@ def ledger_add(c, emp: str, d: str, kind: str, qty: float, note: str, key: str) 
     return True
 
 
+def leave_opening(x: Ctx, d: dict):
+    """HR sets or corrects an opening Earned Leave balance: the balance at the start of a month, before that month's
+    credit. Earlier monthly credits are dropped (they are inside the balance); later ones stay or are credited as usual."""
+    x.need("empEdit")
+    e = x.people.get(str(d.get("id") or ""))
+    if not e:
+        raise Refuse("Select the employee.")
+    qty = number(d, "opening", 0, 365)
+    if qty is None:
+        raise Refuse("Enter the opening leave balance.", "opening")
+    on = max(date(d, "opening_on", "the month of the balance")[:7] + "-01", e["doj"])
+    key = f"OPEN:{e['id']}"
+    old = x.c.execute(select(leave_ledger).where(leave_ledger.c.key == key)).mappings().first()
+    if old:
+        x.c.execute(update(leave_ledger).where(leave_ledger.c.id == old["id"]).values(qty=qty, d=on))
+    else:
+        ledger_add(x.c, e["id"], on, "Opening", qty, "Opening balance", key)
+    x.c.execute(delete(leave_ledger).where(leave_ledger.c.emp_id == e["id"], leave_ledger.c.kind == "Credit", leave_ledger.c.d < on[:7] + "-01"))
+    accrue(x.c)
+    audit(x, "Changed opening leave balance", f"Employee {e['id']}", f"{old['qty']:g} from {old['d']}" if old else "—", f"{qty:g} from {on}", e["id"])
+    return "Opening leave balance saved."
+
+
 def accrue(c) -> int:
     """Earned Leave on the 1st of every month since the opening balance, once per employee and month."""
     R, today, n = Rules(c), clock.today(), 0
@@ -768,7 +791,7 @@ def month(x: Ctx, ym: str) -> dict:
 
 
 ACTIONS = {"leave.apply": leave_apply, "leave.decide": leave_decide, "leave.cancel": leave_cancel, "reg.create": reg_create,
-           "reg.decide": reg_decide, "task.delegate": task_delegate, "task.escalate": task_escalate, "emp.save": emp_save,
+           "reg.decide": reg_decide, "task.delegate": task_delegate, "task.escalate": task_escalate, "emp.save": emp_save, "leave.opening": leave_opening,
            "emp.salary": salary_set, "emp.sensitive": sensitive_save, "emp.reveal": reveal, "bio.map": bio_map,
            "hol.save": hol_save, "hol.remove": hol_remove, "hol.step": hol_step, "rule.propose": rule_propose,
            "rule.decide": rule_decide, "rule.simulate": rule_simulate, "shift.propose": shift_propose,

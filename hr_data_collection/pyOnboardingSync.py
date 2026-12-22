@@ -305,7 +305,7 @@ def apply(rows: list, log) -> list:
     from sqlalchemy import select
     from hrintel import employee_import
     from hrintel.access import Ctx
-    from hrintel.schema import employee_sensitive, open_engine
+    from hrintel.schema import app_user, employee, employee_sensitive, open_engine
     from hrintel.security import Keys
     from hrintel.service import SENSITIVE, emp_save, sensitive_save
     cfg = config_loader.get("hrintel", {}) or {}
@@ -319,6 +319,18 @@ def apply(rows: list, log) -> list:
         people = list(x.people.values())
         as_rows = [{"Employee Name": e["name"], "Official Email": e["email"], "Personal Email": e["personal_email"],
                     "Contact Number": e["phone"], "_id": e["id"], "_bio": e["bio"] or ""} for e in people]
+        def boss_id(name: str) -> str:
+            """'IntelliBI Director' = the Director's own HRIntel login (the first login), else an employee by name."""
+            n = name.strip().lower()
+            if not n:
+                return ""
+            if n in ("intellibi director", "director"):
+                ids = [u for u, roles in c.execute(select(app_user.c.emp_id, app_user.c.roles)) if "Director" in str(roles).split(",")]
+                return ids[0] if len(ids) == 1 else ("IBI-0001" if c.execute(select(employee.c.id).where(employee.c.id == "IBI-0001")).first() else "")
+            ids = [i for i, nm in c.execute(select(employee.c.id, employee.c.name)) if nm.lower() == n or clean_name(nm).lower() == clean_name(name).lower()]
+            return ids[0] if len(ids) == 1 else ""
+
+        later = []                                                       # managers: after everybody exists
         for r in rows:
             hit = [p for p in as_rows if r.get("Biometric ID") and p["_bio"] == str(r["Biometric ID"])]
             p, how = (hit[0], "sure") if hit else match(r, as_rows)
@@ -329,6 +341,8 @@ def apply(rows: list, log) -> list:
                 new_rows.append(r)
                 continue
             e = x.people[p["_id"]]
+            if r.get("Reporting Manager"):
+                later.append((e["id"], r["Reporting Manager"]))
             fill = {}
             for k, v in r.items():
                 f = col.get(k)
@@ -352,6 +366,9 @@ def apply(rows: list, log) -> list:
                 sensitive_save(x, dict(sens, id=e["id"]))
                 review.append(("Bank details stored (protected)", e["name"], ", ".join(sens)))
         if new_rows:
+            for r in new_rows:                                           # the Director by their login, others by name
+                if str(r.get("Reporting Manager") or "").strip().lower() in ("intellibi director", "director"):
+                    r["Reporting Manager"] = boss_id(r["Reporting Manager"])
             book = io.BytesIO()
             write_import_bytes(book, new_rows)
             sp = c.begin_nested()
@@ -360,6 +377,22 @@ def apply(rows: list, log) -> list:
                 review.append(("Created in HRIntel", s["name"], s["id"] + (" - " + s["warn"] if s["warn"] else "")))
             for er in res["errors"]:
                 review.append(("Not created", er["name"], er["error"]))
+        if later:
+            x = Ctx(c, me, ["HR Head", "Super Admin"], Keys(ROOT / "credentials"), cfg)   # sees the new people
+            for eid, boss in later:
+                e, b = x.people.get(eid), boss_id(boss)
+                if not e:
+                    continue
+                if not b:
+                    review.append(("Reporting Manager not found", e["name"], f"'{boss}': set it in HRIntel"))
+                elif not e.get("mgr") and b != eid:
+                    try:
+                        emp_save(x, dict(mgr=b, id=eid))
+                        review.append(("Filled in HRIntel", e["name"], f"Reporting Manager: {x.people[b]['name']}"))
+                    except Exception as ex:  # noqa: BLE001
+                        review.append(("Not filled", e["name"], f"Reporting Manager: {ex}"))
+                elif e.get("mgr") and e["mgr"] != b:
+                    review.append(("HRIntel value kept", e["name"], f"Reporting Manager: HRIntel has {x.people.get(e['mgr'], {}).get('name', e['mgr'])}, the file says {boss}"))
     log.info(f"HRIntel: {sum(1 for r in review if r[0] == 'Created in HRIntel')} created, "
              f"{sum(1 for r in review if r[0] == 'Filled in HRIntel')} filled, {sum(1 for r in review if r[0].startswith(('Not', 'Doubtful')))} need a look")
     return review

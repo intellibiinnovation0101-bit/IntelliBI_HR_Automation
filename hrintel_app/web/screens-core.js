@@ -186,6 +186,8 @@ Object.assign(A, {
 /* ================= Leave ================= */
 const lvRows = () => D.leaves;
 Object.assign(A, {
+  lvOpenForm(){ ov('Set Opening Leave Balance', `<div class="note">The Earned Leave balance at the start of a month, before that month's credit. Monthly credits after it are added as usual; leave taken is deducted.</div><div class="fg">${field('f_emp','Employee',sel('f_emp',scope().filter(e => e.status!=='Relieved').map(e => e.name+' · '+e.id)))}${inpt('opening','Opening Leave Balance (days)','',{type:'number',req:1,a:'min="0" step="0.5"'})}${inpt('opening_on','Balance At The Start Of','',{type:'month',req:1})}</div>`, btn('Save Opening Balance','lvOpenSave')); },
+  lvOpenSave(){ const f = form(); send('leave.opening', { id:(f.emp||'').split(' · ').pop(), opening:f.opening, opening_on:(f.opening_on||'')+(f.opening_on&&f.opening_on.length===7?'-01':'') }); },
   async ledger(id){ try { const rows = await api('ledger?id='+encodeURIComponent(id));
     ov('Leave Transaction History', `<div class="pname">${esc(E(id).name)}</div>` + (rows.length ? `<div class="tw plain"><table><thead><tr><th>Date</th><th>Transaction</th><th class="num">Credit</th><th class="num">Debit</th><th class="num">Balance</th></tr></thead><tbody>` +
      rows.map(r => `<tr><td class="nw">${fmtD(r[0])}</td><td>${esc(r[1])}</td><td class="num">${r[2]||'—'}</td><td class="num">${r[3]||'—'}</td><td class="num"><b>${r[4]}</b></td></tr>`).join('') + '</tbody></table></div><div class="note">Balances are built from this ledger, so every credit and deduction can be traced.</div>' : '<div class="empty"><b>No Transactions Yet</b></div>')); } catch(e){ toast(e.message, 'er'); } },
@@ -229,7 +231,7 @@ V['lv-apps'] = { t:'Leave Applications', act:() => btn('Apply For Leave','leaveF
      {l:'Leave Without Pay',v:scope().reduce((s,e)=>s+bal(e.id).lwp,0),s:'Days this year',c:'pur',go:'lv-apps',p:{f:{type:'Leave Without Pay'}}}, {l:'Upcoming Leaves',v:rows.filter(l=>l.status==='Approved'&&l.d1>TODAY).length,c:'blu',go:'lv-apps',p:{tab:'cal'}} ]) +
     tabs([['list','Applications'],['cal','Team Leave Calendar']], tab) + (tab==='cal' ? cal() : tbl('lv', lvCols(), rows, { filters:['type','status'], preset:p.f, row:l=>({act:'lvOpen',arg:l.id}), empty:'No Leave Applications Yet' }));
 } };
-V['lv-bal'] = { t:'Leave Balances', d:'Earned Leave is credited automatically on the 1st of every month. Select a row to see every credit and deduction.', r:p =>
+V['lv-bal'] = { t:'Leave Balances', d:'Earned Leave is credited automatically on the 1st of every month. Select a row to see every credit and deduction.', act:() => can('empEdit') ? btn('Set Opening Balance','lvOpenForm') : '', r:p =>
   tbl('lvb', [ {k:'id',t:'Employee ID',nw:1}, {k:'name',t:'Employee Name',f:e=>EN(e.id),v:e=>e.name}, {k:'dept',t:'Department'} ].concat([['open','Opening Leave Balance'],['credited','Earned Leave Credited'],['availed','Leaves Availed'],['avail','Available Leave Balance'],['pending','Pending Approval'],['lwp','Leave Without Pay']].map(c => ({ k:c[0], t:c[1], num:1, v:e=>bal(e.id)[c[0]], f:e=>c[0]==='avail'?`<a class="lk">${bal(e.id).avail}</a>`:bal(e.id)[c[0]] }))),
     scope(), { filters:['dept'], preset:p.f, row:e=>({act:'ledger',arg:e.id}) }) };
 V['lv-hist'] = { t:'Leave History', r:() => tbl('lvh', lvCols(), lvRows().filter(l => l.status!=='Pending').sort((a,b)=>a.d1<b.d1?1:-1), { filters:['type','status'], row:l=>({act:'lvOpen',arg:l.id}), empty:'No Leave History Yet' }) };

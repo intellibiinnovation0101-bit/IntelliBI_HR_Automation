@@ -484,3 +484,15 @@ def test_sample_mode_is_separate(tmp_path):
         assert c.execute(select(func.count()).select_from(regularization)).scalar() and c.execute(select(holiday_cal)).first()
         assert c.execute(text("select count(*) from employee")).scalar() == 21
     app.state.h.engine.dispose()
+
+
+def test_opening_leave_balance_can_be_set_later(w):
+    el = w.bal()["avail"] - 2                                    # two monthly credits since the opening on 1 Nov
+    with pytest.raises(Forbidden):
+        w.do(4, "leave.opening", id="IBI-0004", opening=9, opening_on="2026-12-01")
+    with pytest.raises(Refuse):
+        w.do(2, "leave.opening", id="IBI-0004", opening="", opening_on="2026-12-01")
+    w.do(2, "leave.opening", id="IBI-0004", opening=7, opening_on="2026-12-15")
+    assert w.bal()["avail"] == 7 + el / 2                        # the November credit is inside the 7; December's stays
+    w.do(2, "leave.opening", id="IBI-0004", opening=0, opening_on="2026-11-01")
+    assert w.bal()["avail"] == el                                # back to 0 with both credits again
