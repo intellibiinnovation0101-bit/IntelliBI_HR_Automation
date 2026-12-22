@@ -101,7 +101,7 @@ Employee files with salaries are copied by hand (USB or your own Drive), never t
 | `email_mode` | `log` records notices only, `test` sends all to `test_mailbox`, `live` sends to employees |
 | `backup_keep` | nightly copies kept in `output/backups` |
 
-HRIntel only reads the source. Today's attendance is as fresh as the last run of the attendance load, which is scheduled daily at 10 PM.
+HRIntel only reads the source. Today's attendance is as fresh as the last run of the attendance load, which is scheduled every day at 9:20, 10:20 and 11:20 AM, and 12:20, 6, 7, 8 and 10 PM.
 The connection uses plain HTTP: use it only inside the office network, or put it behind an HTTPS proxy.
 
 ## Calculation

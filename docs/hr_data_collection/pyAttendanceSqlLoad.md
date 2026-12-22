@@ -91,9 +91,9 @@ Exit code 0 when every table loaded, 1 when any failed (the other tables still r
 ## Scheduling (Windows Task Scheduler)
 
 Double-click `Schedule Daily Attendance Load.bat` once. It registers the task **IntelliBI HR - Attendance Load**
-(`scripts/setup_schedule.ps1`): every day at 22:00, `Run Attendance Load.bat --mode auto` (pulls the latest code,
-then loads incrementally). If the PC is off or asleep at 22:00 the task runs when it is back on; it runs while the
-user is signed in to Windows (a locked screen is fine). Other time: `setup_schedule.ps1 -At 21:30`.
+(`scripts/setup_schedule.ps1`): every day at 09:20, 10:20, 11:20, 12:20, 18:00, 19:00, 20:00 and 22:00, `Run Attendance Load.bat --mode auto` (pulls the latest code,
+then loads incrementally). Runs never overlap (a load still busy makes the next time skip), and a PC that was off catches up with one run when it is back on. Several loads a day add no duplicate rows (rows are updated by their key) and each run re-reads the last days, so later punches update the day. It runs while the
+user is signed in to Windows (a locked screen is fine). Other times: `setup_schedule.ps1 -At 09:20,22:00`. Running it again replaces the task (it shows the old one first).
 
 ## Tests
 
