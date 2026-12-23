@@ -137,14 +137,19 @@ def ctc_on(c, emp_id: str, day: str):
 
 def values(x: Ctx, e: dict, on: str, sign: str, extra: dict | None = None) -> dict:
     from .attendance import Shifts
-    R, sh = Rules(x.c), Shifts(x.c).of(e, on or clock.today())
+    S = Shifts(x.c)
+    R, sh = Rules(x.c), S.of(e, on or clock.today())
+    flex = S.flexible(e, on or clock.today())
+    if flex:
+        sh = S.usual(e, on or clock.today())
     holder = next(iter(x.holders(sign)), "")
     v = {"Employee Name": e["name"], "First Name": e["name"].split()[0], "Employee ID": e.get("id", ""), "Designation": e["desig"], "Department": e["dept"],
          "Joining Date": nice(e["doj"]), "Work Location": e.get("branch") or "Pune", "Reporting Manager": x.name(e["mgr"]) if e.get("mgr") else "—",
          "Employment Type": e.get("type") or "Full-Time", "Effective Date": nice(on), "Date": nice(clock.today()), "Company": company(x.cfg),
          "Authorized Signatory": f"{x.name(holder)}, {sign}" if holder else sign, "Probation Period": f"{R.value('probMonths', clock.today(), e):g} months",
          "Notice Period": f"{R.value('noticeDays', clock.today(), e):g} days", "Last Working Date": nice(e.get("lwd", "")), "Details": "",
-         "Working Hours": f"{sh.start // 60:02d}:{sh.start % 60:02d} to {sh.end // 60:02d}:{sh.end % 60:02d}, {DAYS[7 - len(sh.off)]} a week.",
+         "Working Hours": (f"As per the weekly roster, {DAYS[7 - len(sh.off)]} a week." if flex else
+                           f"{sh.start // 60:02d}:{sh.start % 60:02d} to {sh.end // 60:02d}:{sh.end % 60:02d}, {DAYS[7 - len(sh.off)]} a week."),
          "Incentive Eligibility": "As per the incentive rules"}
     v.update(extra or {})
     return v

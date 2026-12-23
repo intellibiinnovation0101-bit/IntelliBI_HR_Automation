@@ -9,7 +9,7 @@ import re
 
 from sqlalchemy import delete, func, insert, select, update
 
-from . import clock, documents, flow, hiring, letters, offboarding, onboarding, payroll, performance, seed, service
+from . import clock, documents, flow, hiring, letters, offboarding, onboarding, payroll, performance, roster, seed, service
 from .access import Ctx, Refuse
 from .schema import (check_item, check_template, criteria_set, doc_template, doc_version, incentive_rule, leave_app, notification_rule, quick_link, regularization, rule,
                      rule_version, salary_structure)
@@ -35,7 +35,9 @@ EVENTS = [("Late Arrival", "Punch-in after the shift start plus grace", "Employe
           ("Missing Punch-In", "No punch-in on a completed day", "Employee", "Once per day", True, False), ("Missing Punch-Out", "No punch-out on a completed day", "Employee", "Once per day", True, False),
           ("Insufficient Working Hours", "Daily hours below the requirement", "Employee", "Once per day", False, False), ("Shortfall Fine", "Second tolerance shortfall in a week", "Employee", "Per event", False, False),
           ("Repeated Violations", "Monthly shortfalls above the threshold", "Employee", "Once per month", True, True), ("Pending Approval", "A request waits longer than its deadline", "Approver", "Once per request", False, False),
-          ("Probation Completion", "30 days before the probation ends", "Reporting Manager", "Once", False, True)]
+          ("Probation Completion", "30 days before the probation ends", "Reporting Manager", "Once", False, True),
+          ("Roster Approved", "A weekly roster with the employee is approved or changed", "Employee", "Per event", False, False),
+          ("Roster Missing", "On Friday: no roster yet for next week of a flexible-schedule employee", "Reporting Manager", "Once per week", False, False)]
 FORM = ("Candidate Registration Form", "https://forms.gle/HfSX7jPm1ARDZXXA8", "Google Form")
 ONB_FORM = ("Employee Onboarding Form", "https://forms.gle/iCgkeh5BNdpS4fx87", "Google Form")   # sent once the selection is confirmed
 LINK_KINDS = ("Google Form", "Google Sheet", "Document", "Website")
@@ -86,8 +88,10 @@ def seed_missing(c) -> None:
     if empty(incentive_rule):
         for i, (name, mode, unit, slabs) in enumerate(INC_RULES, 1):
             c.execute(insert(incentive_rule).values(id=f"IR-{i:04d}", name=name, scope="Organization", target="", mode=mode, unit=unit, slabs=json.dumps(slabs), cap=None, status=DR, at=at, reason=SAMPLE))
-    if empty(notification_rule):
-        c.execute(insert(notification_rule), [dict(event=e, sort=i, trig=t, to=w, freq=f, active=True, cc_mgr=m, cc_hr=h) for i, (e, t, w, f, m, h) in enumerate(EVENTS)])
+    have = {e for e, in c.execute(select(notification_rule.c.event))}     # a newer release adds its events to an existing database
+    new = [dict(event=e, sort=i, trig=t, to=w, freq=f, active=True, cc_mgr=m, cc_hr=h) for i, (e, t, w, f, m, h) in enumerate(EVENTS) if e not in have]
+    if new:
+        c.execute(insert(notification_rule), new)
     if empty(quick_link) and not c.execute(select(service.audit_log.c.id).where(service.audit_log.c.act == "Removed quick link").limit(1)).first():
         c.execute(insert(quick_link).values(title=FORM[0], url=FORM[1], kind=FORM[2], on=True, sort=1))
     removed = {r for r, in c.execute(select(service.audit_log.c.rec).where(service.audit_log.c.act == "Removed quick link"))}
@@ -157,7 +161,7 @@ def ack(x: Ctx, d: dict):
     return msg
 
 
-PARTS_OF_SNAP = (hiring, onboarding, offboarding, payroll, documents, performance)
+PARTS_OF_SNAP = (hiring, onboarding, offboarding, payroll, documents, performance, roster)
 ACTIONS: dict = {**service.ACTIONS, "policy.ack": ack, "ql.save": ql_save, "ql.step": ql_step, "ntf.save": ntf_save}
 for _m in (flow, *PARTS_OF_SNAP):
     ACTIONS.update(_m.ACTIONS)

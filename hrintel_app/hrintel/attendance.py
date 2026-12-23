@@ -1,13 +1,18 @@
 """Keeps attendance_day in step with the punches, approved leave, holidays, shifts, regularizations and rules."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 from sqlalchemy import delete, func, insert, select
 
 from . import clock
 from .engine import Shift, compute_day
 from .rules import RANK, Rules, applies
-from .schema import (attendance_day, employee, holiday, holiday_cal, leave_app, raw_punch, regularization, setting,
-                     shift, shift_alloc, sync_run)
+from .schema import (attendance_day, emp_place, employee, holiday, holiday_cal, leave_app, raw_punch, regularization,
+                     roster_day, roster_week, setting, shift, shift_alloc, sync_run)
+from .clock import weekday
+
+OFF = "OFF"                      # a roster day that is the weekly off
 
 SETTLE_MIN = 120                 # a day is complete once data was read this long after the shift ended
 
@@ -38,18 +43,66 @@ def settled(cover: str, d: str, sh: Shift) -> bool:
     return cover >= f"{d} {t // 60:02d}:{t % 60:02d}:00"
 
 
-class Shifts:
-    def __init__(self, c):
-        self.shifts = [dict(r) for r in c.execute(select(shift).where(shift.c.status.in_(("Active", "Superseded")))).mappings()]
-        self.alloc = [dict(r) for r in c.execute(select(shift_alloc)).mappings()]
+def _days(s: str) -> tuple:
+    return tuple(int(x) for x in s.split(",") if x != "")
 
-    def of(self, emp: dict, d: str) -> Shift:
-        hits = [a for a in self.alloc if a["eff"] <= d and applies(a["level"], a["target"], emp)]
-        code = max(hits, key=lambda a: (RANK[a["level"]], a["eff"], a["id"]))["code"] if hits else "GEN"
-        vs = [s for s in self.shifts if s["code"] == code] or self.shifts
+
+class Shifts:
+    """The schedule of one employee on one date, in this order: the approved weekly roster (only for someone on a
+    flexible schedule that day), the employee's shift allocation with its weekly off, the weekly off of the shift."""
+
+    def __init__(self, c):
+        self.shifts = [dict(r) for r in c.execute(select(shift).where(shift.c.status.in_(("Active", "Superseded", "Retired")))).mappings()]
+        self.alloc = [dict(r) for r in c.execute(select(shift_alloc)).mappings()]
+        self.place: dict = {}
+        for r in c.execute(select(emp_place).order_by(emp_place.c.eff, emp_place.c.id)).mappings():
+            self.place.setdefault(r["emp_id"], []).append(dict(r))
+        self.roster: dict = {}
+        for e, d, code in c.execute(select(roster_day.c.emp_id, roster_day.c.d, roster_day.c.code).join(roster_week, roster_week.c.id == roster_day.c.rw)
+                                    .where(roster_week.c.status.in_(("Active", "Superseded"))).order_by(roster_week.c.decided_at, roster_week.c.id)):
+            self.roster[(e, d)] = code
+
+    def at(self, emp: dict, d: str) -> dict:
+        """The employee as placed on that date: department, designation and branch of that day."""
+        rows = self.place.get(emp.get("id"))
+        if not rows:
+            return emp
+        r = ([p for p in rows if p["eff"] <= d] or rows[:1])[-1]
+        return dict(emp, dept=r["dept"], desig=r["desig"], branch=r["branch"])
+
+    def allocation(self, emp: dict, d: str):
+        e = self.at(emp, d)
+        hits = [a for a in self.alloc if a["eff"] <= d and (not a["till"] or a["till"] >= d) and applies(a["level"], a["target"], e)]
+        return max(hits, key=lambda a: (RANK[a["level"]], a["eff"], a["id"])) if hits else None
+
+    def shift(self, code: str, d: str) -> Shift:
+        vs = [s for s in self.shifts if s["code"] == code] or [s for s in self.shifts if s["code"] == "GEN"] or self.shifts
         live = [s for s in vs if s["eff"] <= d and (not s["till"] or s["till"] >= d)]
         s = max(live, key=lambda x: (x["eff"], x["id"])) if live else min(vs, key=lambda x: (x["eff"], x["id"]))
-        return Shift(s["code"], s["name"], s["start_m"], s["end_m"], s["brk"], tuple(int(x) for x in s["off_days"].split(",") if x))
+        return Shift(s["code"], s["name"], s["start_m"], s["end_m"], s["brk"], _days(s["off_days"]))
+
+    def usual(self, emp: dict, d: str) -> Shift:
+        """The schedule without a roster: the allocated shift, with the weekly off of the allocation if it sets one."""
+        a = self.allocation(emp, d)
+        sh = self.shift(a["code"] if a else "GEN", d)
+        return replace(sh, off=_days(a["off_days"])) if a and a["off_mode"] in ("Fixed", "Flexible") and a["off_days"] != "" else sh
+
+    def flexible(self, emp: dict, d: str):
+        """(flexible timing, flexible weekly off) for someone whose schedule comes from the roster that day, else None."""
+        a = self.allocation(emp, d)
+        if a and (a["timing"] == "Flexible" or a["off_mode"] == "Flexible"):
+            return a["timing"] == "Flexible", a["off_mode"] == "Flexible"
+        return None
+
+    def of(self, emp: dict, d: str) -> Shift:
+        sh, f = self.usual(emp, d), self.flexible(emp, d)
+        r = self.roster.get((emp.get("id"), d)) if f else None
+        if not r:
+            return sh
+        if r == OFF:
+            return replace(sh, off=(weekday(d),)) if f[1] else sh
+        base = self.shift(r, d) if f[0] else sh
+        return replace(base, off=() if f[1] else sh.off)
 
 
 def process(c, emp_ids=None, start: str = "", end: str = "") -> int:
@@ -82,7 +135,7 @@ def process(c, emp_ids=None, start: str = "", end: str = "") -> int:
         for d in clock.days(max(start, e["doj"] or start), min(end, e["lwd"] or end)):
             sh, k = S.of(e, d), (e["id"], d)
             p = punches.get((e["bio"], d), [])
-            r = compute_day(d, p, sh, R.values(d, e), H.get(d, ""), leaves.get(k), regs.get(k), settled(cover, d, sh))
+            r = compute_day(d, p, sh, R.values(d, S.at(e, d)), H.get(d, ""), leaves.get(k), regs.get(k), settled(cover, d, sh))
             rows.append(dict(r, emp_id=e["id"], d=d, raw=",".join(map(str, sorted(p)))))
     if rows:
         c.execute(insert(attendance_day), rows)

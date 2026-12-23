@@ -57,7 +57,7 @@ const assess = (id,ym) => (MONTH[ym]||{})[id] || { rows:[], count:0, hrs:0, fine
 const bal = id => D.bal[id] || { open:0, credited:0, availed:0, pending:0, lwp:0, avail:0 };
 const RV = k => D.rv[k];
 const ltName = c => (D.leaveTypes.find(t => t.code===c)||{name:c}).name;
-const shiftAt = (code,d) => { const a = D.shifts.filter(s => s.code===code && /Active|Superseded/.test(s.status)); return a.filter(s => s.eff<=d && (!s.till || s.till>=d)).pop() || a[0] || { name:code, start:null, end:null }; };
+const shiftAt = (code,d) => { const a = D.shifts.filter(s => s.code===code && /Active|Superseded|Retired/.test(s.status)); return a.filter(s => s.eff<=d && (!s.till || s.till>=d)).pop() || a[0] || { name:code, start:null, end:null }; };
 const myShift = id => shiftAt(D.myShift[id]||'GEN', TODAY);
 const probEnd = e => (D.probEnds||{})[e.id] || addD(addM(e.doj, RV('probMonths')), -1);
 const tenure = e => { const a = pd(e.doj), b = pd(!isActive(e) && e.lwd ? e.lwd : TODAY), m = Math.max(0, (b.getFullYear()-a.getFullYear())*12 + b.getMonth()-a.getMonth() - (b.getDate()<a.getDate()?1:0)); return (m>=12 ? Math.floor(m/12)+' y ' : '')+(m%12)+' m'; };

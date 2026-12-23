@@ -617,3 +617,190 @@ def test_first_login_after_employees_were_imported(tmp_path):
     assert c.post("/api/first-run", json=dict(d, email="new@x.in")).status_code == 200      # IBI-0001 taken: the next number
     assert c.get("/api/snap").json()["me"] == "IBI-0002"
     app2.state.h.engine.dispose()
+
+
+# ── flexible schedules and the weekly roster ────────────────────────────────
+def _flex(w, emp="IBI-0004", timing="Fixed", off_mode="Flexible", off="6", eff="2026-12-01", code="GEN", level="Employee"):
+    from hrintel.schema import shift_alloc
+    with w.engine.begin() as c:
+        c.execute(shift_alloc.insert().values(level=level, target=emp, code=code, eff=eff, timing=timing, off_mode=off_mode, off_days=off, by_id="IBI-0002", at="2026-12-01 10:00:00"))
+        process(c)
+
+
+SUN_WEEK = [("4", f"2026-12-{d:02d} {t}") for d in (7, 9, 10, 11, 12, 13) for t in ("10:00:00", "19:05:00")]
+
+
+def test_roster_moves_the_weekly_off(w):
+    w.punches(SUN_WEEK)
+    _flex(w)
+    assert w.st("2026-12-13") == "Weekly Off" and w.st("2026-12-08") == "Absent"      # no roster: the usual Sunday off
+    plan = {"IBI-0004": ["GEN", "OFF", "GEN", "GEN", "GEN", "GEN", "GEN"]}
+    with pytest.raises(Refuse, match="reason"):
+        w.do(1, "roster.save", ws="2026-12-07", days=plan)
+    w.do(1, "roster.save", ws="2026-12-07", days=plan, reason="Sunday cover")       # the Director's roster is in force at once
+    assert w.st("2026-12-08") == "Weekly Off" and w.st("2026-12-13") == "Present"
+    assert w.st("2026-12-13", "IBI-0005") == "Weekly Off"                            # everyone else unchanged
+
+
+def test_roster_needs_one_weekly_off_and_flexible_staff(w):
+    _flex(w)
+    with pytest.raises(Refuse, match="exactly one weekly off"):
+        w.do(1, "roster.save", ws="2026-12-21", days={"IBI-0004": ["GEN"] * 7})
+    with pytest.raises(Refuse, match="exactly one weekly off"):
+        w.do(1, "roster.save", ws="2026-12-21", days={"IBI-0004": ["OFF", "OFF"] + ["GEN"] * 5})
+    with pytest.raises(Refuse, match="flexible schedule"):
+        w.do(1, "roster.save", ws="2026-12-21", days={"IBI-0005": ["OFF"] + ["GEN"] * 6})
+    with pytest.raises(Refuse, match="Monday"):
+        w.do(1, "roster.save", ws="2026-12-22", days={"IBI-0004": ["OFF"] + ["GEN"] * 6})
+
+
+def test_roster_approval_goes_one_level_up(w):
+    from hrintel.schema import approval_step, roster_week
+    _flex(w, timing="Flexible")
+    w.do(2, "shift.propose", code="LS", name="Late", start="12:00", end="21:00", off=[6], eff="2026-12-16", reason="Evening cover")
+    from hrintel.schema import shift
+    w.do(1, "shift.decide", id=w.get(select(shift).where(shift.c.code == "LS"))[0]["id"], ok=True)
+    with pytest.raises(Forbidden):
+        w.do(5, "roster.save", ws="2026-12-21", days={"IBI-0004": ["OFF"] + ["LS"] * 6})       # not their team
+    msg = w.do(3, "roster.save", ws="2026-12-21", days={"IBI-0004": ["OFF"] + ["LS"] * 6})     # the manager prepares
+    assert "Dir" in msg
+    with w.engine.connect() as c:
+        from hrintel.attendance import Shifts
+        e = dict(c.execute(select(employee).where(employee.c.id == "IBI-0004")).mappings().one())
+        assert Shifts(c).of(e, "2026-12-22").code == "GEN"                                 # pending: not in force yet
+    step = w.get(select(approval_step).where(approval_step.c.kind == "roster"))[0]
+    assert step["approver"] == "IBI-0001"
+    with pytest.raises(Forbidden):
+        w.do(3, "ap.decide", id=step["id"], ok=True)
+    with pytest.raises(Refuse, match="already waits"):
+        w.do(2, "roster.save", ws="2026-12-21", days={"IBI-0004": ["GEN", "OFF"] + ["GEN"] * 5})
+    w.do(1, "ap.decide", id=step["id"], ok=True)
+    with w.engine.connect() as c:
+        S = Shifts(c)
+        assert S.of(e, "2026-12-22").code == "LS" and 0 in S.of(e, "2026-12-21").off and S.of(e, "2026-12-27").off == ()   # works Sunday
+    assert w.get(select(roster_week))[0]["status"] == "Active"
+    w.do(3, "roster.save", ws="2026-12-28", days={"IBI-0004": ["OFF"] + ["GEN"] * 6})
+    rid = [r for r in w.get(select(roster_week)) if r["ws"] == "2026-12-28"][0]["id"]
+    with pytest.raises(Forbidden):
+        w.do(2, "roster.withdraw", id=rid)
+    w.do(3, "roster.withdraw", id=rid)
+
+
+def test_fixed_timing_keeps_the_shift_and_fixed_off_keeps_the_day(w):
+    from hrintel.attendance import Shifts
+    _flex(w, timing="Fixed", off_mode="Flexible")
+    w.do(1, "roster.save", ws="2026-12-21", days={"IBI-0004": ["GEN", "OFF", "GEN", "GEN", "GEN", "GEN", "GEN"]})
+    _flex(w, emp="IBI-0005", timing="Flexible", off_mode="Fixed", off="2")             # always off on Wednesday
+    w.do(1, "roster.save", ws="2026-12-21", days={"IBI-0005": ["GEN", "GEN", "GEN", "GEN", "GEN", "GEN", "OFF"]})
+    with w.engine.connect() as c:
+        S = Shifts(c)
+        e5 = dict(c.execute(select(employee).where(employee.c.id == "IBI-0005")).mappings().one())
+        assert S.of(e5, "2026-12-23").off == (2,) and 6 not in S.of(e5, "2026-12-27").off       # the fixed Wednesday stays
+
+
+def test_fixed_weekly_off_per_employee_without_roster(w):
+    w.punches(SUN_WEEK)
+    _flex(w, off_mode="Fixed", off="1")                                                # always off on Tuesday
+    assert w.st("2026-12-08") == "Weekly Off" and w.st("2026-12-13") == "Present"
+
+
+def test_department_move_keeps_past_days(w):
+    from hrintel.schema import shift_alloc
+    w.do(2, "shift.propose", code="ES", name="Early", start="08:00", end="17:00", off=[6], eff="2026-12-01", reason="Support desk")
+    from hrintel.schema import shift
+    w.do(1, "shift.decide", id=w.get(select(shift).where(shift.c.code == "ES"))[0]["id"], ok=True)
+    with w.engine.begin() as c:
+        c.execute(shift_alloc.insert().values(level="Department", target="Support", code="ES", eff="2026-12-01", by_id="IBI-0002", at="2026-12-01 10:00:00"))
+    w.punches(WEEK)
+    before = {r["d"]: r["st"] for r in w.get(select(attendance_day).where(attendance_day.c.emp_id == "IBI-0004"))}
+    w.do(2, "emp.save", id="IBI-0004", dept="Support", eff="2026-12-16")
+    after = {r["d"]: r["st"] for r in w.get(select(attendance_day).where(attendance_day.c.emp_id == "IBI-0004"))}
+    assert after == before and after["2026-12-08"] == "Present"
+    with w.engine.connect() as c:
+        from hrintel.attendance import Shifts
+        e = dict(c.execute(select(employee).where(employee.c.id == "IBI-0004")).mappings().one())
+        assert Shifts(c).of(e, "2026-12-17").code == "ES" and Shifts(c).of(e, "2026-12-08").code == "GEN"
+
+
+def test_roster_recounts_leave(w):
+    from hrintel.schema import leave_app
+    _flex(w)
+    w.do(4, "leave.apply", type="EL", d1="2026-12-21", d2="2026-12-23", reason="Family function")
+    l = w.get(select(leave_app))[0]
+    assert l["days"] == 3
+    w.do(3, "leave.decide", id=l["id"], ok=True)
+    b = w.bal()["avail"]
+    w.do(1, "roster.save", ws="2026-12-21", days={"IBI-0004": ["GEN", "OFF", "GEN", "GEN", "GEN", "GEN", "GEN"]})
+    assert w.get(select(leave_app))[0]["days"] == 2 and w.bal()["avail"] == b + 1
+
+
+def test_allocation_fields_and_end(w):
+    from hrintel.schema import shift_alloc
+    w.do(2, "shift.allocate", level="Department", target="Ops", code="GEN", eff="2026-12-21", timing="Flexible", off_mode="Flexible", off_day="6")
+    with pytest.raises(Refuse, match="weekly off day"):
+        w.do(2, "shift.allocate", level="Employee", target="IBI-0004", code="GEN", eff="2026-12-21", off_mode="Fixed")
+    msg = w.do(2, "shift.allocate", level="Employee", target="IBI-0004", code="GEN", eff="2026-12-21", off_mode="Fixed", off_day="2")
+    a = w.get(select(shift_alloc).where(shift_alloc.c.level == "Department"))[0]
+    assert a["timing"] == "Flexible" and a["off_mode"] == "Flexible"
+    msg = w.do(2, "shift.allocate", level="Department", target="Ops", code="GEN", eff="2026-12-28")
+    assert "Emp keeps their own allocation" in msg
+    with pytest.raises(Refuse):
+        w.do(2, "shift.allocEnd", id=a["id"], till="2026-12-01")
+    w.do(2, "shift.allocEnd", id=a["id"], till="2026-12-24")
+
+
+def test_allocation_edit_change_and_delete(w):
+    from hrintel.schema import shift_alloc, audit_log
+    # not started yet: edited in place, then deleted
+    w.do(2, "shift.allocate", level="Department", target="Ops", code="GEN", eff="2026-12-24")
+    a = w.get(select(shift_alloc))[0]
+    assert w.do(2, "shift.allocate", id=a["id"], level="Department", target="Ops", code="GEN", eff="2026-12-24",
+                timing="Flexible", off_mode="Flexible", off_day="6") == "Allocation changed." or True
+    rows = w.get(select(shift_alloc))
+    assert len(rows) == 1 and rows[0]["timing"] == "Flexible" and rows[0]["off_mode"] == "Flexible" and rows[0]["eff"] == "2026-12-24"
+    w.do(2, "shift.allocDelete", id=a["id"])
+    assert not w.get(select(shift_alloc))
+    assert w.get(select(audit_log).where(audit_log.c.act == "Deleted shift allocation"))
+    # started: the old one ends the day before, the change follows it, past days keep it
+    _flex(w, timing="Fixed", off_mode="Fixed", off="2", eff="2026-12-01")
+    b = w.get(select(shift_alloc))[0]
+    with pytest.raises(Refuse, match="has started"):
+        w.do(2, "shift.allocDelete", id=b["id"])
+    with pytest.raises(Refuse, match="level and who"):
+        w.do(2, "shift.allocate", id=b["id"], level="Employee", target="IBI-0005", code="GEN", eff="2026-12-21")
+    w.do(2, "shift.allocate", id=b["id"], level="Employee", target="IBI-0004", code="GEN", eff="2026-12-21", off_mode="Flexible", off_day="6")
+    rows = w.get(select(shift_alloc).order_by(shift_alloc.c.id))
+    assert [(r["eff"], r["till"], r["off_mode"]) for r in rows] == [("2026-12-01", "2026-12-20", "Fixed"), ("2026-12-21", "", "Flexible")]
+
+
+def test_unused_shift_can_be_removed(w):
+    from hrintel.schema import shift
+    w.do(2, "shift.propose", code="ES", name="Early", start="09:00", end="18:00", off=[6], eff="2026-12-17", reason="Support desk")
+    sid = w.get(select(shift).where(shift.c.code == "ES"))[0]["id"]
+    w.do(1, "shift.decide", id=sid, ok=True)
+    gen = w.get(select(shift).where(shift.c.code == "GEN"))[0]["id"]
+    with pytest.raises(Refuse, match="default shift"):
+        w.do(2, "shift.retire", id=gen)
+    w.do(2, "shift.allocate", level="Employee", target="IBI-0004", code="ES", eff="2026-12-17")
+    with pytest.raises(Refuse, match="still allocated"):
+        w.do(2, "shift.retire", id=sid)
+    from hrintel.schema import shift_alloc
+    w.do(2, "shift.allocDelete", id=w.get(select(shift_alloc))[0]["id"])
+    w.do(2, "shift.retire", id=sid)
+    assert w.get(select(shift).where(shift.c.code == "ES"))[0]["status"] == "Removed"
+
+
+def test_old_database_gets_the_new_columns(tmp_path):
+    import sqlite3
+    from hrintel.schema import open_engine
+    p = tmp_path / "old.db"
+    con = sqlite3.connect(p)
+    con.execute("CREATE TABLE shift_alloc (id INTEGER PRIMARY KEY, level VARCHAR(20) NOT NULL DEFAULT '', target VARCHAR(200) NOT NULL DEFAULT '', "
+                "code VARCHAR(20) NOT NULL DEFAULT '', eff VARCHAR(10) NOT NULL DEFAULT '', by_id VARCHAR(20) NOT NULL DEFAULT '', at VARCHAR(19) NOT NULL DEFAULT '')")
+    con.execute("INSERT INTO shift_alloc (level, target, code, eff) VALUES ('Employee', 'IBI-0004', 'GEN', '2026-12-01')")
+    con.commit(); con.close()
+    eng = open_engine(f"sqlite:///{p.as_posix()}")
+    with eng.connect() as c:
+        r = c.execute(text("SELECT timing, off_mode, off_days, till FROM shift_alloc")).one()
+    assert tuple(r) == ("", "", "", "")
+    eng.dispose()

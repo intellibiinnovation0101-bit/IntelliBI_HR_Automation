@@ -11,7 +11,7 @@ from .access import ROLES, Ctx, Forbidden, Refuse
 from .attendance import Shifts, coverage, holidays, process, put_setting, settled
 from .engine import assess, compute_day, week_start
 from .rules import RANK, Rules, text_of
-from .schema import (app_user, attendance_day, audit_log, employee, employee_history, employee_salary,
+from .schema import (app_user, attendance_day, audit_log, emp_place, employee, employee_history, employee_salary,
                      employee_sensitive, holiday, holiday_cal, leave_app, leave_ledger, leave_type, policy_ack,
                      regularization, rule, rule_version, shift, shift_alloc)
 from .security import SETUP_HOURS, new_setup_code
@@ -21,6 +21,7 @@ REG_KINDS = ["Missing Punch-In", "Missing Punch-Out", "Incorrect Punch-In", "Inc
              "Incorrect Attendance Status", "Other Approved Reason"]
 STATUSES = ["Active", "Probation", "Notice Period", "Relieved"]
 TYPES = ["Full-Time", "Intern", "Contract"]
+DAYN = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 LEVEL_FIELD = {"Branch": "branch", "Department": "dept", "Designation": "desig", "Employee": "id"}
 PRIVATE = {"dob", "phone", "personal_email", "emg_name", "emg_rel", "emg_phone"}
 
@@ -415,6 +416,11 @@ def emp_save(x: Ctx, d: dict):
             raise Refuse("Nothing was changed.")
         if old["status"] == "Probation" and v["status"] == "Active":
             v["confirm_on"] = eff
+        if any(k in ch for k in ("dept", "desig", "branch")):     # past days keep the placement they had
+            if not x.c.execute(select(emp_place.c.id).where(emp_place.c.emp_id == eid)).first():
+                x.c.execute(insert(emp_place).values(emp_id=eid, eff="", dept=old["dept"], desig=old["desig"], branch=old["branch"]))
+            x.c.execute(delete(emp_place).where(emp_place.c.emp_id == eid, emp_place.c.eff == eff))
+            x.c.execute(insert(emp_place).values(emp_id=eid, eff=eff, dept=v["dept"], desig=v["desig"], branch=v["branch"]))
         x.c.execute(update(employee).where(employee.c.id == eid).values(**v))
         for k, kind in (("desig", "Designation Change"), ("dept", "Department Change"), ("mgr", "Reporting Manager Change"), ("status", "Status Change")):
             if k in ch:
@@ -721,7 +727,12 @@ def rule_withdraw(x: Ctx, d: dict):
 
 
 def shift_allocate(x: Ctx, d: dict):
+    """A new allocation, or a change of one (`id`): one that has not started is changed in place; one that has started
+    ends the day before the new effective date and the changed allocation follows it, so past days never change."""
     x.need("ruleHR")
+    old = one(x.c, shift_alloc, d.get("id")) if d.get("id") else None
+    if old and old["till"] and old["till"] < clock.today():
+        raise Refuse("This allocation has already ended. Allocate a new one instead.")
     level, code = str(d.get("level")), str(d.get("code") or "")
     target = _target(x, level, str(d.get("target") or ""), "level")
     if not x.c.execute(select(shift.c.id).where(shift.c.code == code, shift.c.status == "Active")).first():
@@ -729,11 +740,93 @@ def shift_allocate(x: Ctx, d: dict):
     eff = date(d, "eff", "the effective date")
     if eff < clock.today():
         raise Refuse("An allocation starts today or later, so past attendance does not change.", "eff")
-    x.c.execute(insert(shift_alloc).values(level=level, target=target, code=code, eff=eff, by_id=x.id, at=clock.stamp()))
-    audit(x, "Allocated shift", f"{level} {x.name(target) if level == 'Employee' else target}", now=f"{code} from {eff}",
+    till = date(d, "till", "the last day", False)
+    if till and till < eff:
+        raise Refuse("The last day cannot be before the effective date.", "till")
+    timing = "Flexible" if d.get("timing") == "Flexible" else "Fixed"
+    off_mode = d.get("off_mode") if d.get("off_mode") in ("Fixed", "Flexible") else "Shift"
+    off = ""
+    if off_mode != "Shift":
+        off = str(d.get("off_day", ""))
+        if off not in [str(i) for i in range(7)]:
+            raise Refuse("Select the weekly off day." if off_mode == "Fixed" else "Select the usual weekly off day.", "off_day")
+    vals = dict(level=level, target=target, code=code, eff=eff, till=till, timing=timing, off_mode=off_mode, off_days=off, by_id=x.id, at=clock.stamp())
+    if old and old["eff"] >= clock.today():
+        x.c.execute(update(shift_alloc).where(shift_alloc.c.id == old["id"]).values(**vals))
+    else:
+        if old:
+            if (level, target) != (old["level"], old["target"]):
+                raise Refuse("This allocation has started, so its level and who it applies to stay as they are. Allocate a new one for others.", "level")
+            if not old["till"] or old["till"] >= eff:
+                x.c.execute(update(shift_alloc).where(shift_alloc.c.id == old["id"]).values(till=clock.add_days(eff, -1)))
+        x.c.execute(insert(shift_alloc).values(**vals))
+    if old:
+        audit(x, "Changed shift allocation", f"{old['level']} {x.name(old['target']) if old['level'] == 'Employee' else old['target'] or 'All employees'}",
+              f"{old['code']} from {old['eff']}{' to ' + old['till'] if old['till'] else ''} · {old['timing'] or 'Fixed'}, weekly off {(old['off_mode'] or 'Shift').lower()}", f"{code} from {eff}")
+    sched = ("roster" if timing == "Flexible" or off_mode == "Flexible" else "fixed") + f", weekly off {off_mode.lower()}" + (f" {DAYN[int(off)]}" if off else "")
+    audit(x, "Allocated shift", f"{level} {x.name(target) if level == 'Employee' else target}", now=f"{code} from {eff}{' to ' + till if till else ''} · {sched}",
           emp=target if level == "Employee" else "")
     process(x.c, None, eff)
-    return "Shift allocated."
+    msg = "Allocation changed." if old else "Shift allocated."
+    if level in ("Organization", "Branch", "Department", "Designation"):
+        S = Shifts(x.c)
+        keep = [e["name"] for e in x.people.values() if e["status"] != "Relieved" and (level == "Organization" or e.get(LEVEL_FIELD[level]) == target)
+                and (S.allocation(e, eff) or {}).get("level") in [k for k, v in RANK.items() if v > RANK[level]]]
+        if keep:
+            msg += f" {', '.join(keep[:6])}{' and others' if len(keep) > 6 else ''} keep{'s' if len(keep) == 1 else ''} their own allocation."
+    return msg
+
+
+def shift_alloc_delete(x: Ctx, d: dict):
+    """Only an allocation that has not started can be deleted; the audit log keeps what it was."""
+    x.need("ruleHR")
+    a = one(x.c, shift_alloc, d.get("id"))
+    if a["eff"] < clock.today():
+        raise Refuse("This allocation has started, so past attendance depends on it. End it instead.")
+    x.c.execute(delete(shift_alloc).where(shift_alloc.c.id == a["id"]))
+    audit(x, "Deleted shift allocation", f"{a['level']} {x.name(a['target']) if a['level'] == 'Employee' else a['target'] or 'All employees'}",
+          f"{a['code']} from {a['eff']} · {a['timing'] or 'Fixed'}, weekly off {(a['off_mode'] or 'Shift').lower()}", "Deleted", a["target"] if a["level"] == "Employee" else "")
+    process(x.c, None, a["eff"])
+    return "Allocation deleted."
+
+
+def shift_retire(x: Ctx, d: dict):
+    """Takes a shift out of use. One nobody ever used is removed; one used before stays in the history of past days."""
+    x.need("ruleHR")
+    s = one(x.c, shift, d.get("id"))
+    code, today = s["code"], clock.today()
+    if code == "GEN":
+        raise Refuse("General is the default shift of everyone without an allocation, so it cannot be removed. Change its timings instead.")
+    if s["status"] != "Active":
+        raise Refuse("Only an active shift can be removed.")
+    from .schema import roster_day, roster_week
+    who = [a for a in x.c.execute(select(shift_alloc).where(shift_alloc.c.code == code)).mappings() if not a["till"] or a["till"] >= today]
+    if who:
+        names = ", ".join(f"{a['level']} {x.name(a['target']) if a['level'] == 'Employee' else a['target'] or 'All employees'}" for a in who[:4])
+        raise Refuse(f"{s['name']} is still allocated ({names}). End or change those allocations first.")
+    if x.c.execute(select(roster_day.c.id).join(roster_week, roster_week.c.id == roster_day.c.rw).where(
+            roster_day.c.code == code, roster_day.c.d >= today, roster_week.c.status.in_(("Active", "Pending Approval")))).first():
+        raise Refuse(f"{s['name']} is planned in a weekly roster from today on. Change those rosters first.")
+    used = x.c.execute(select(attendance_day.c.d).where(attendance_day.c.shift == code).limit(1)).first()
+    x.c.execute(update(shift).where(shift.c.code == code, shift.c.status.in_(("Active", "Pending Approval"))).values(status="Retired" if used else "Removed"))
+    audit(x, "Removed shift", f"Shift {code}", "Active", "Retired (kept for past days)" if used else "Removed")
+    return f"{s['name']} is no longer in use." + (" Past days that used it keep it." if used else "")
+
+
+def shift_alloc_end(x: Ctx, d: dict):
+    """Ends an allocation on a last day; from the next day the next most specific allocation applies."""
+    x.need("ruleHR")
+    a = one(x.c, shift_alloc, d.get("id"))
+    till = date(d, "till", "the last day")
+    if till < max(a["eff"], clock.add_days(clock.today(), -1)):
+        raise Refuse("The last day is yesterday or later, so past attendance does not change.", "till")
+    if a["till"] and a["till"] < clock.today():
+        raise Refuse("This allocation has already ended.")
+    x.c.execute(update(shift_alloc).where(shift_alloc.c.id == a["id"]).values(till=till))
+    audit(x, "Ended shift allocation", f"{a['level']} {x.name(a['target']) if a['level'] == 'Employee' else a['target'] or 'All employees'}", a["till"] or "Open", till,
+          a["target"] if a["level"] == "Employee" else "")
+    process(x.c, None, clock.add_days(till, 1))
+    return "Allocation ended."
 
 
 # ── users and settings ──────────────────────────────────────────────────────
@@ -827,5 +920,5 @@ ACTIONS = {"leave.apply": leave_apply, "leave.decide": leave_decide, "leave.canc
            "emp.salary": salary_set, "emp.sensitive": sensitive_save, "emp.reveal": reveal, "bio.map": bio_map,
            "hol.save": hol_save, "hol.remove": hol_remove, "hol.step": hol_step, "rule.propose": rule_propose,
            "rule.decide": rule_decide, "rule.simulate": rule_simulate, "shift.propose": shift_propose,
-           "shift.decide": shift_decide, "shift.withdraw": shift_withdraw, "rule.withdraw": rule_withdraw, "shift.allocate": shift_allocate, "user.save": user_save,
+           "shift.decide": shift_decide, "shift.withdraw": shift_withdraw, "rule.withdraw": rule_withdraw, "shift.allocate": shift_allocate, "shift.allocEnd": shift_alloc_end, "shift.allocDelete": shift_alloc_delete, "shift.retire": shift_retire, "user.save": user_save,
            "policy.ack": acknowledge, "cfg.time": time_format, "export.log": export_log}

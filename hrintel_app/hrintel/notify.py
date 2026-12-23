@@ -92,6 +92,15 @@ def scan(c, cfg: dict) -> int:
         if a:
             n += _queue(c, mode, f"pending:{rec}:{who}:{st}", "Pending Approval", a, to(a), f"{what[0].upper() + what[1:]} is waiting for your decision",
                         [f"The {what} {rec if '-' not in rec[3:] else ''} of {people.get(emp, {}).get('name', 'a colleague')} has been waiting since {nice(on)}. Open HRIntel > My Tasks."], False)
+    if clock.weekday(today) >= 4:                    # Friday to Sunday: the coming week's roster is due
+        from .roster import missing
+        nxt = clock.add_days(today, 7 - clock.weekday(today))
+        for m, ids in missing(c, S, people, nxt).items():
+            a = people.get(m)
+            if a:
+                n += _queue(c, mode, f"roster-missing:{m}:{nxt}", "Roster Missing", a, to(a), f"Roster for the week of {nice(nxt)} is missing",
+                            [f"No roster is prepared yet for the week of {nice(nxt)} for: {', '.join(people[i]['name'] for i in ids)}.",
+                             "Without one, their usual shift and weekly off apply. Open HRIntel > Daily Attendance > Roster."], False)
     ends = onboarding.prob_ends(c, R, people)
     for e in people.values():
         if e["status"] == "Probation" and e["mgr"] in people:

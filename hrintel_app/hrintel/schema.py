@@ -63,7 +63,20 @@ shift = Table(
     _c("status", String(30)), _c("by_id", ID), _c("appr_id", ID), _c("note"))
 shift_alloc = Table(
     "shift_alloc", md, Column("id", Integer, primary_key=True), _c("level", String(20)), _c("target"),
-    _c("code", String(20)), _c("eff", D), _c("by_id", ID), _c("at", TS))
+    _c("code", String(20)), _c("eff", D), _c("by_id", ID), _c("at", TS), _c("till", D),
+    _c("timing", String(10)), _c("off_mode", String(10)), _c("off_days", String(20)))
+# A weekly roster: one version of the plan for some employees in one Monday-to-Sunday week. The newest approved
+# version of a day wins; older versions stay as the schedule history.
+roster_week = Table(
+    "roster_week", md, Column("id", Integer, primary_key=True), _c("ws", D, index=True), _c("status", String(30)),
+    _c("by_id", ID), _c("at", TS), _c("appr_id", ID), _c("decided_at", TS), _c("reason", String(500)))
+roster_day = Table(
+    "roster_day", md, Column("id", Integer, primary_key=True), Column("rw", Integer, nullable=False, index=True),
+    _c("emp_id", ID, index=True), _c("d", D), _c("code", String(20)))
+# Where an employee belonged from a date on, so a later move does not change how past days are judged
+emp_place = Table(
+    "emp_place", md, Column("id", Integer, primary_key=True), _c("emp_id", ID, index=True), _c("eff", D),
+    _c("dept"), _c("desig"), _c("branch"))
 regularization = Table(
     "regularization", md, _c("id", ID, primary_key=True), _c("emp_id", ID, index=True), _c("d", D), _c("kind", String(60)),
     Column("req_in", Integer), Column("req_out", Integer), _c("reason", String(500)), _c("status", String(30)),
@@ -221,6 +234,23 @@ quick_link = Table("quick_link", md, _pk(), _c("title"), _c("url", String(500)),
 _IMMUTABLE = ("audit_log", "raw_punch")
 
 
+def upgrade(eng) -> list:
+    """Adds the columns a newer release defines to the tables of an existing database (create_all adds only tables).
+    Every added column has a default, so existing rows read as before."""
+    from sqlalchemy import inspect
+    added, insp = [], inspect(eng)
+    with eng.begin() as c:
+        for t in md.sorted_tables:
+            have = {col["name"] for col in insp.get_columns(t.name)}
+            for col in t.columns:
+                if col.name not in have:
+                    typ = col.type.compile(eng.dialect)
+                    dflt = col.server_default.arg if col.server_default is not None else None
+                    c.exec_driver_sql(f'ALTER TABLE {t.name} ADD COLUMN {col.name} {typ}' + (f" NOT NULL DEFAULT '{dflt}'" if dflt is not None else ""))
+                    added.append(f"{t.name}.{col.name}")
+    return added
+
+
 def open_engine(url: str):
     kw = {"connect_args": {"check_same_thread": False, "timeout": 30}} if url.startswith("sqlite") else {}
     eng = create_engine(url, future=True, **kw)
@@ -232,6 +262,7 @@ def open_engine(url: str):
             cur.execute("PRAGMA foreign_keys=ON")
             cur.close()
     md.create_all(eng)
+    upgrade(eng)
     if url.startswith("sqlite"):
         with eng.begin() as c:                       # the database itself refuses a change, not only the application
             for t in _IMMUTABLE:

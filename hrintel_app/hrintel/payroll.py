@@ -228,6 +228,15 @@ def blockers(c, ym: str, stage: int) -> list:
         w = sum(r.get("wait", 0) for r in lines(c, ym))
         out += [f"{n} regularization request(s) of this month are pending"] if n else []
         out += [f"{w:g} day(s) still wait for attendance data"] if w else []
+        from .attendance import Shifts
+        from .roster import missing
+        from .schema import employee
+        S, people, n = Shifts(c), {r["id"]: dict(r) for r in c.execute(select(employee)).mappings()}, 0
+        ws = clock.add_days(a, -clock.weekday(a))
+        while ws <= min(b, clock.today()):
+            n += sum(len(v) for v in missing(c, S, people, ws, approved=True).values())
+            ws = clock.add_days(ws, 7)
+        out += [f"{n} week(s) of employees on a flexible schedule have no approved roster, so their usual shift and weekly off were used"] if n else []
     if stage == 1:
         n = len(c.execute(select(leave_app.c.id).where(leave_app.c.status.in_(("Pending", "Cancellation Requested")), leave_app.c.d1 <= b, leave_app.c.d2 >= a)).all())
         out += [f"{n} leave application(s) of this month are pending"] if n else []

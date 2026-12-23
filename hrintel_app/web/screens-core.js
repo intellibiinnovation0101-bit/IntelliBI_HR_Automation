@@ -92,9 +92,9 @@ const weekRecs = (id, d) => [0,1,2,3,4,5,6].map(i => attOf(id, addD(weekStart(d)
 const weekHours = (id, d) => weekRecs(id, d).reduce((s,r) => s + r.credit, 0);
 function weekTable(id, ym){
   if(!haveMonth(ym)) return loading;
-  const rows = [], req = RV('hoursPerWeek')*60;
-  for(let w = weekStart(ym+'-01'); w.slice(0,7) <= ym && w <= TODAY; w = addD(w,7)){ const rs = weekRecs(id, w), m = weekHours(id, w), end = addD(w,6);
-    if(rs.length) rows.push(`<tr><td class="nw">${fmtD(w).slice(0,-5)} – ${fmtD(end).slice(0,-5)}</td><td class="num">${dur(m)}</td><td class="num">${RV('hoursPerWeek')} h</td><td>${m >= req ? pill('Completed','grn') : rs.length < 7 && end >= TODAY ? pill('Week In Progress','blu') : rs.length < 7 ? pill('Partial Week','gry') : pill('Short by '+dur(req-m),'red')}</td></tr>`); }
+  const rows = [];
+  for(let w = weekStart(ym+'-01'); w.slice(0,7) <= ym && w <= TODAY; w = addD(w,7)){ const rs = weekRecs(id, w), m = weekHours(id, w), end = addD(w,6), req = reqWeek(id, w)*60;
+    if(rs.length) rows.push(`<tr><td class="nw">${fmtD(w).slice(0,-5)} – ${fmtD(end).slice(0,-5)}</td><td class="num">${dur(m)}</td><td class="num">${req/60} h</td><td>${m >= req ? pill('Completed','grn') : rs.length < 7 && end >= TODAY ? pill('Week In Progress','blu') : rs.length < 7 ? pill('Partial Week','gry') : pill('Short by '+dur(req-m),'red')}</td></tr>`); }
   return rows.length ? `<div class="tw plain"><table><thead><tr><th>Week</th><th class="num">Hours Credited</th><th class="num">Required</th><th>Status</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<div class="empty">No attendance in this month.</div>';
 }
 const treat = k => pill(k==='Waived' ? 'Waived' : k==='Fine' ? 'Fine' : 'Hourly Deduction');
@@ -120,9 +120,11 @@ A.day = ([id,d]) => {
     (viol.length ? `<div class="sech">Violations And Applicable Rules</div>` + viol.map(v => `<div class="note warn">${v}</div>`).join('') : ''),
     id===D.me && !['Weekly Off','Holiday','On Leave'].includes(r.st) ? btn('Request Regularization','regForm',d) : '');
 };
-V['att-daily'] = { t:'Daily Attendance', r(p){
+V['att-daily'] = { t:'Daily Attendance', open:id => A.rostOpen(id), r(p){
+  const tab = p.tab || 'day', tl = [['day','Daily'],['week','Weekly']].concat(Object.keys(rost().flex).some(inScope) || rost().weeks.length ? [['roster','Roster']] : []);
+  if(tab==='roster') return tabs(tl, tab) + rosterTab(p);
   if(!D.hasPunches) return noPunches();
-  const d = p.d || TODAY, tab = p.tab || 'day'; if(!haveMonth(d.slice(0,7))) return loading;
+  const d = p.d || TODAY; if(!haveMonth(d.slice(0,7))) return loading;
   let recs = dayRecs(d); if(p.view && ATTV[p.view]) recs = recs.filter(ATTV[p.view][1]);
   const mv = n => J(Object.assign({}, p, { d:addD(d,n) })), reg = r => D.regs.find(x => x.e===r.e && x.d===r.d);
   const ctl = `<div class="tb"><button class="b sec s" data-go="att-daily" data-p="${mv(-1)}">Previous Day</button><input type="date" id="attDate" data-ch="attDate" value="${d}" max="${TODAY}" aria-label="Attendance date" style="width:160px"><button class="b sec s" ${d>=TODAY?'disabled':''} data-go="att-daily" data-p="${mv(1)}">Next Day</button>
@@ -134,8 +136,8 @@ V['att-daily'] = { t:'Daily Attendance', r(p){
      {k:'reg',t:'Regularization Status',f:r=>reg(r)?pill(reg(r).status):'—',v:r=>(reg(r)||{}).status||''}, {k:'src',t:'Attendance Source'} ],
      recs, { filters:['dept','st'], preset:p.f, row:r=>({act:'day',arg:[r.e,r.d]}), empty:'No Attendance Records', emptySub:'No records match this date and view. Employees without a Biometric ID have no attendance.' });
   const ws = weekStart(d), wk = tbl('attw', [ {k:'name',t:'Employee Name',f:e=>EN(e.id),v:e=>e.name}, {k:'dept',t:'Department'} ].concat([0,1,2,3,4,5,6].map(i => ({ k:'d'+i, t:dow(addD(ws,i))+' '+pd(addD(ws,i)).getDate(), num:1, f:e=>{const r=attOf(e.id,addD(ws,i));return !r?'—':r.eff?dur(r.eff):`<span class="mut">${ST_CODE[r.st]||'—'}</span>`;}, v:e=>(attOf(e.id,addD(ws,i))||{}).eff||0 })))
-     .concat([ {k:'tot',t:'Week Total',num:1,f:e=>`<b>${dur(weekHours(e.id,d))}</b>`,v:e=>weekHours(e.id,d)}, {k:'req',t:'Required',num:1,f:()=>RV('hoursPerWeek')+' h'} ]), scope().filter(e => weekRecs(e.id,d).length), { filters:['dept'], row:e=>({go:'att-cal',p:{id:e.id}}) });
-  return tabs([['day','Daily'],['week','Weekly']], tab) + ctl + (tab==='day' ? day : `<p class="desc">Week of ${fmtD(ws)}. Approved leave and holidays are credited at ${RV('hoursPerDay')} hours.</p>` + wk);
+     .concat([ {k:'tot',t:'Week Total',num:1,f:e=>`<b>${dur(weekHours(e.id,d))}</b>`,v:e=>weekHours(e.id,d)}, {k:'req',t:'Required',num:1,f:e=>reqWeek(e.id,d)+' h',v:e=>reqWeek(e.id,d)} ]), scope().filter(e => weekRecs(e.id,d).length), { filters:['dept'], row:e=>({go:'att-cal',p:{id:e.id}}) });
+  return tabs(tl, tab) + ctl + (tab==='day' ? day : `<p class="desc">Week of ${fmtD(ws)}. Approved leave and holidays are credited at ${RV('hoursPerDay')} hours.</p>` + wk);
 } };
 A.attDate = v => { if(v && v <= TODAY) go('att-daily', Object.assign({}, S.p, { d:v })); };
 V['att-monthly'] = { t:'Monthly Attendance', act:p => mSeg(p.m||thisMonth()), r(p){
@@ -223,7 +225,7 @@ const lvCols = () => [ {k:'id',t:'Application ID',nw:1}, {k:'name',t:'Employee N
 V['lv-apps'] = { t:'Leave Applications', act:() => btn('Apply For Leave','leaveForm'), open:id => A.lvOpen(id), r(p){
   const rows = lvRows(), live = rows.filter(l => /Pending|Approved|Requested/.test(l.status)), n = s => rows.filter(l => l.status===s).length, tab = p.tab || 'list';
   const days = [...Array(14)].map((_,i) => addD(TODAY, i-1)), who = scope().filter(e => live.some(l => l.e===e.id && l.d2 >= days[0] && l.d1 <= days[13]));
-  const off = (e,d) => (myShift(e.id).off||'6').split(',').includes(String((pd(d).getDay()+6)%7));
+  const off = (e,d) => offOn(e.id, d);
   const cal = () => `<div class="tw sticky1"><table class="mg"><thead><tr><th>Employee</th>${days.map(d => `<th>${pd(d).getDate()} ${MON[pd(d).getMonth()]}<br>${dow(d)}</th>`).join('')}</tr></thead><tbody>` + (who.length ? who.map(e => `<tr><td>${EN(e.id)}<div class="xs mut">${esc(e.dept)}</div></td>` + days.map(d => { const l = live.find(x => x.e===e.id && x.d1<=d && x.d2>=d);
       return off(e,d) ? '<td><span class="mc s-WO">WO</span></td>' : D.hol[d] ? '<td><span class="mc s-H">H</span></td>' : l ? `<td><button class="mc ${l.status==='Pending'?'s-L':'s-LV'}" data-act="lvOpen" data-arg="${J(l.id)}" title="${esc(ltName(l.type))} · ${l.status}">${l.status==='Pending'?'?':'LV'}</button></td>` : '<td class="mut">·</td>'; }).join('') + '</tr>').join('') : `<tr><td colspan="15"><div class="empty"><b>No Leave In The Next Two Weeks</b></div></td></tr>`) +
     `</tbody></table></div><div class="lg"><span><i class="s-LV"></i>Approved Leave</span><span><i class="s-L"></i>Awaiting Approval</span><span><i class="s-WO"></i>Weekly Off</span><span><i class="s-H"></i>Holiday</span></div>`;
@@ -253,7 +255,7 @@ V['ws-home'] = { t:'My Dashboard', r(){
   const e = me(), m = thisMonth(), a = assess(e.id, m), wk = weekHours(e.id, TODAY), b = bal(e.id), td = attOf(e.id, TODAY) || {}, mine = r => r.e===e.id && /Pending|Requested/.test(r.status), nh = Object.keys(D.hol).sort().find(d => d > TODAY), hr = +new Date().getHours();
   return `<div class="card" style="margin-bottom:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><span class="av lg">${ini(e.name)}</span><div><div class="pname">Good ${hr<12?'morning':hr<17?'afternoon':'evening'}, ${esc(e.name.split(' ')[0])}</div><div class="sm mut">${esc(e.desig)} · ${esc(e.dept)} · ${e.id}</div></div>
      <div class="ha">${btn('Apply For Leave','leaveForm')}${btn('Request Regularization','regForm',TODAY,'sec')}${/Active|Probation/.test(e.status) && !D.res.some(r => r.e===e.id && /Pending|Approved/.test(r.status)) ? btn('Submit Resignation','resignForm',null,'sec') : ''}</div></div>` +
-   kpis([ {l:'Hours This Week',v:dur(wk),s:'Of '+RV('hoursPerWeek')+' hours required',c:wk>=RV('hoursPerWeek')*60?'grn':'amb',go:'ws-att'}, {l:'Working-Hour Shortfalls',v:a.count,s:mLabel(m)+' · threshold: more than '+RV('esc'),c:a.escalate?'red':a.count?'amb':'grn',go:'ws-att'},
+   kpis([ {l:'Hours This Week',v:dur(wk),s:'Of '+reqWeek(e.id,TODAY)+' hours required',c:wk>=reqWeek(e.id,TODAY)*60?'grn':'amb',go:'ws-att'}, {l:'Working-Hour Shortfalls',v:a.count,s:mLabel(m)+' · threshold: more than '+RV('esc'),c:a.escalate?'red':a.count?'amb':'grn',go:'ws-att'},
      {l:'Available Leave Balance',v:b.avail,s:'Earned Leave days',c:'blu',go:'ws-leave'}, {l:'Open Requests',v:D.leaves.filter(mine).length+D.regs.filter(mine).length,c:'pur',go:'ws-req'}, {l:'My Pending Tasks',v:taskList().filter(t=>!t.done).length,c:'navy',go:'tasks'}, {l:'Next Holiday',v:nh?pd(nh).getDate()+' '+MON[pd(nh).getMonth()]:'—',s:nh?esc(D.hol[nh]):'',c:'teal',go:'lv-hol'} ], 'six') +
    `<div class="g g21">${card('Working-Hour Notices <small>'+mLabel(m)+'</small>', shortTable(e.id, m), lnk('My Attendance','ws-att'))}
     <div class="stack">${card('Today <small>'+fmtD(TODAY)+'</small>', kv([['In-Time', tm(td.in)],['Out-Time', tm(td.out)],['Effective Hours', td.eff?dur(td.eff):'—'],['Status', pill(td.st||'—')]]) + `<div class="xs mut" style="margin-top:8px">${coverText()}.</div>`)}
@@ -261,8 +263,8 @@ V['ws-home'] = { t:'My Dashboard', r(){
     ${card('My Latest Documents', D.docs.filter(d => d.e===e.id).slice(0,3).map(d => `<div class="it"><div><div class="tt"><a class="lk" data-act="docView" data-arg="${J(d.id)}">${esc(d.name)}</a></div><div class="ss">${fmtD(d.pub_on||d.on)}</div></div></div>`).join('') || '<div class="empty">No documents yet.</div>', lnk('All Documents','ws-docs'))}</div></div>`;
 } };
 V['ws-att'] = { t:'My Attendance', act:p => mSeg(p.m||thisMonth()), r(p){ const id = D.me, ym = p.m || thisMonth();
-  if(!me().bio) return '<div class="card empty"><b>No Biometric ID On Your Record</b>Ask HR to link your attendance device number.</div>'; if(!D.hasPunches) return noPunches();
-  return `<div class="g g21">${card('My Attendance Calendar <small>'+mLabel(ym)+'</small>', calView(id, ym))}<div class="stack">${card('Weekly Hours', weekTable(id, ym))}${card('Working-Hour Shortfalls', shortTable(id, ym))}</div></div>`; } };
+  if(!me().bio) return mySchedule(id) + '<div class="card empty"><b>No Biometric ID On Your Record</b>Ask HR to link your attendance device number.</div>'; if(!D.hasPunches) return mySchedule(id) + noPunches();
+  return mySchedule(id) + `<div class="g g21">${card('My Attendance Calendar <small>'+mLabel(ym)+'</small>', calView(id, ym))}<div class="stack">${card('Weekly Hours', weekTable(id, ym))}${card('Working-Hour Shortfalls', shortTable(id, ym))}</div></div>`; } };
 V['ws-leave'] = { t:'My Leaves', act:() => btn('Apply For Leave','leaveForm'), r(){ const b = bal(D.me), mine = D.leaves.filter(l => l.e===D.me), K = (l,v,c) => ({ l, v, c, act:'ledger', arg:D.me });
   return kpis([ K('Opening Leave Balance',b.open,'gry'), K('Earned Leave Credited',b.credited,'grn'), K('Leaves Availed',b.availed,'org'), K('Available Leave Balance',b.avail,'blu'), {l:'Days Awaiting Approval',v:b.pending,c:'amb'}, {l:'Leave Without Pay',v:b.lwp,c:'pur'} ], 'six') +
     tbl('mylv', lvCols().filter(c => c.k!=='name'), mine.slice().sort((a,b)=>a.d1<b.d1?1:-1), { row:l=>({act:'lvOpen',arg:l.id}), search:false, empty:'No Leave Applications Yet', emptySub:'Use Apply For Leave to raise your first request.' }); } };

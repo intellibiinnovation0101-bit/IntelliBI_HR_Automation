@@ -61,6 +61,25 @@ def _as(c, n: int, keys, cfg) -> Ctx:
     return Ctx(c, dict(e), u["roles"].split(","), keys, cfg)
 
 
+def _roster(c, keys, cfg: dict, today: str) -> None:
+    """Sales – B2C works a weekly roster from next Monday: Early, General and Late, one weekly off each, Sundays worked."""
+    from . import roster
+    from .schema import shift, shift_alloc
+    hr, d = _as(c, 2, keys, cfg), _as(c, 1, keys, cfg)
+    for code, name, a, b in (("ES", "Early Shift", "09:00", "18:00"), ("LS", "Late Shift", "12:00", "21:00")):
+        service.shift_propose(hr, dict(code=code, name=name, start=a, end=b, off=[6], brk=0, eff=today, reason="Sales – B2C counselling hours"))
+        service.shift_decide(d, dict(id=c.execute(select(shift.c.id).where(shift.c.code == code)).scalar(), ok=True))
+    ws = clock.add_days(today, 7 - clock.weekday(today))
+    c.execute(insert(shift_alloc).values(level="Department", target="Sales – B2C", code="GEN", eff=ws, timing="Flexible", off_mode="Flexible", off_days="6",
+                                         by_id="IBI-0002", at=clock.stamp()))
+    week1 = {"IBI-0006": "GEN GEN GEN GEN GEN GEN OFF", "IBI-0007": "ES ES ES OFF ES ES ES", "IBI-0008": "LS LS OFF LS LS LS LS",
+             "IBI-0009": "GEN GEN GEN GEN OFF LS LS", "IBI-0010": "OFF LS LS LS LS LS GEN"}
+    week2 = {"IBI-0007": "OFF GEN GEN GEN GEN GEN GEN", "IBI-0008": "ES ES ES OFF ES ES ES", "IBI-0009": "GEN OFF GEN GEN GEN GEN LS",
+             "IBI-0010": "LS LS OFF LS LS LS GEN"}
+    roster.save(d, dict(ws=ws, days={k: v.split() for k, v in week1.items()}))
+    roster.save(_as(c, 6, keys, cfg), dict(ws=clock.add_days(ws, 7), days={k: v.split() for k, v in week2.items()}))
+
+
 def build(c, keys, cfg: dict) -> None:
     rnd, today = random.Random(7), clock.today()
     year, first = int(today[:4]), clock.add_months(today, -2)[:7] + "-01"
@@ -148,6 +167,7 @@ def build(c, keys, cfg: dict) -> None:
     service.rule_propose(hr, dict(id="R-ATT-001", num=15, eff=clock.add_months(today, 1)[:7] + "-01", reason="Traffic at the Wakad junction"))
     service.sensitive_save(hr, dict(id="IBI-0008", pan="ABCDE1234F", uan="100000004321", bank_name="Sample Bank", bank_account="123456784321", ifsc="SMPL0000123"))
     demo_more.fill(c, keys, cfg, _as)
+    _roster(c, keys, cfg, today)
     process(c)
     put_setting(c, "notices_from", clock.add_days(today, -6))
     notify.scan(c, cfg)

@@ -132,7 +132,7 @@ class Steps:
                 live = s["status"] == "Pending" and may(x, s)
                 if live or s["by_id"] == x.id and s["at"][:10] >= old:
                     out.append(dict(id=f"AP{s['id']}", kind="approval", type=KINDS[kind][0] + " Approval", title=s["title"], on=s["on"], due=s["due"], go=KINDS[kind][2],
-                                    p={"open": rec} if kind not in ("structure", "template", "criteria", "incrule", "workflow") else {"tab": {"structure": "comp", "template": "doc", "criteria": "crit", "incrule": "rules"}.get(kind, ""), "open": rec},
+                                    p={"tab": "roster", "open": rec} if kind == "roster" else {"open": rec} if kind not in ("structure", "template", "criteria", "incrule", "workflow") else {"tab": {"structure": "comp", "template": "doc", "criteria": "crit", "incrule": "rules"}.get(kind, ""), "open": rec},
                                     done=not live, move=live and s["approver"] == x.id))
         return out
 
