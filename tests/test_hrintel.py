@@ -279,6 +279,22 @@ def test_shift_for_one_person(w):
     assert w.st("2026-12-15") == "Present" and w.st("2026-12-16") == "Late" and w.st("2026-12-16", "IBI-0005") == "Present"
 
 
+
+def test_proposer_can_withdraw_shift_and_rule(w):
+    from hrintel.schema import shift, rule_version
+    w.do(2, "shift.propose", code="ES", name="Early", start="09:00", end="18:00", off=[6], eff="2026-12-24", reason="Support desk")
+    sid = w.get(select(shift).where(shift.c.code == "ES"))[0]["id"]
+    with pytest.raises(Forbidden):
+        w.do(1, "shift.withdraw", id=sid)
+    w.do(2, "shift.withdraw", id=sid)
+    w.do(2, "shift.propose", code="ES", name="Early", start="09:30", end="18:30", off=[6], eff="2026-12-24", reason="Support desk")
+    w.do(2, "rule.propose", id="R-ATT-001", num=20, eff="2026-12-24", reason="Traffic")
+    vid = w.get(select(rule_version).where(rule_version.c.status == "Pending Approval"))[0]["id"]
+    w.do(2, "rule.withdraw", version=vid)
+    with pytest.raises(Refuse):
+        w.do(1, "rule.decide", version=vid, ok=True)
+    w.do(2, "rule.propose", id="R-ATT-001", num=15, eff="2026-12-24", reason="Traffic")
+
 def test_holiday_calendar_steps(w):
     with w.engine.begin() as c:
         c.execute(holiday.insert().values(year=2026, name="Festival Holiday (to be decided)", d="", type="Festival", mand="Mandatory"))

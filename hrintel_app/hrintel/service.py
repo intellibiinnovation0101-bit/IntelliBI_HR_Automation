@@ -690,6 +690,30 @@ def shift_decide(x: Ctx, d: dict):
     return "Shift approved." if ok else "Shift change rejected."
 
 
+def shift_withdraw(x: Ctx, d: dict):
+    """The person who proposed a shift takes the proposal back while it waits; the shift in force does not change."""
+    s = one(x.c, shift, d.get("id"))
+    if s["status"] != "Pending Approval":
+        raise Refuse("This change is already decided.")
+    if s["by_id"] != x.id:
+        raise Forbidden("Only the person who proposed this shift can withdraw it.")
+    x.c.execute(update(shift).where(shift.c.id == s["id"]).values(status="Withdrawn"))
+    audit(x, "Withdrew shift proposal", f"Shift {s['code']}", "Pending Approval", "Withdrawn")
+    return "Proposal withdrawn. The shift in force does not change."
+
+
+def rule_withdraw(x: Ctx, d: dict):
+    """The person who proposed a rule change takes it back while it waits; the value in force stays."""
+    v = one(x.c, rule_version, d.get("version"))
+    if v["status"] != "Pending Approval":
+        raise Refuse("This change is already decided.")
+    if v["by_id"] != x.id:
+        raise Forbidden("Only the person who proposed this change can withdraw it.")
+    x.c.execute(update(rule_version).where(rule_version.c.id == v["id"]).values(status="Withdrawn"))
+    audit(x, "Withdrew rule change", f"Rule {v['rule_id']}", "Pending Approval", "Withdrawn")
+    return "Change withdrawn. The current value stays in force."
+
+
 def shift_allocate(x: Ctx, d: dict):
     x.need("ruleHR")
     level, code = str(d.get("level")), str(d.get("code") or "")
@@ -797,5 +821,5 @@ ACTIONS = {"leave.apply": leave_apply, "leave.decide": leave_decide, "leave.canc
            "emp.salary": salary_set, "emp.sensitive": sensitive_save, "emp.reveal": reveal, "bio.map": bio_map,
            "hol.save": hol_save, "hol.remove": hol_remove, "hol.step": hol_step, "rule.propose": rule_propose,
            "rule.decide": rule_decide, "rule.simulate": rule_simulate, "shift.propose": shift_propose,
-           "shift.decide": shift_decide, "shift.allocate": shift_allocate, "user.save": user_save,
+           "shift.decide": shift_decide, "shift.withdraw": shift_withdraw, "rule.withdraw": rule_withdraw, "shift.allocate": shift_allocate, "user.save": user_save,
            "policy.ack": acknowledge, "cfg.time": time_format, "export.log": export_log}
