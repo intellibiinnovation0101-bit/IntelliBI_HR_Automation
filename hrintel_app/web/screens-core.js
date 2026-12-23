@@ -243,7 +243,8 @@ V['lv-hol'] = { t:'Annual Holiday Calendar', r(p){
   return seg + card(`Holiday Calendar ${c.year} <small>${stat}</small>`, (c.stage<3 ? steps(['Draft','Review','Approved','Published'], c.stage) : '') +
     `<div class="tw plain"><table><thead><tr><th>Holiday Name</th><th>Holiday Date</th><th>Day</th><th>Holiday Type</th><th>Mandatory / Optional</th><th>Check</th>${edit?'<th></th>':''}</tr></thead><tbody>` +
     c.rows.map(r => `<tr><td>${esc(r.name)}</td><td class="nw">${fmtD(r.d)}</td><td>${r.d?dow(r.d):'—'}</td><td>${esc(r.type)}</td><td>${r.mand}</td><td>${!r.d ? pill('Date Not Set','red') : pd(r.d).getDay()===0 ? pill('Falls On Sunday','amb') : pill('Working Day','grn')}</td>${edit?`<td>${btn('Edit','holForm',[c.year,r.id],'s sec')}</td>`:''}</tr>`).join('') + '</tbody></table></div>' +
-    (c.stage<3 ? `<div class="note warn" style="margin-top:10px">A calendar affects attendance and leave only after it is published. Check festival dates against the Maharashtra Government notification before you submit them.</div>` : ''),
+    (c.stage<3 ? `<div class="note warn" style="margin-top:10px">A calendar affects attendance and leave only after it is published. Check festival dates against the Maharashtra Government notification before you submit them.</div>` : '') +
+    (!can('holEdit') && (c.stage===0 || c.stage===2) ? `<div class="note" style="margin-top:10px">${c.stage===0 ? 'The HR Head edits this calendar and submits it for review' : 'The HR Head publishes this calendar'}${can('holApprove') ? '; you approve it in between' : ''}. Give the HR Head a login in Administration › Users if they have none yet.</div>` : ''),
     (edit ? btn('Add Holiday','holForm',[c.year,0],'s sec') + btn('Submit For Review','holStep',[c.year,'submit'],'s') : '') + (can('holApprove') && c.stage===1 ? sb('Return To Draft','return','sec') + sb('Approve Calendar','approve') : '') + (can('holEdit') && c.stage===2 ? sb('Publish Calendar','publish') : ''));
 } };
 
