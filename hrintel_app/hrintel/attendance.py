@@ -6,7 +6,7 @@ from dataclasses import replace
 from sqlalchemy import delete, func, insert, select
 
 from . import clock
-from .engine import Shift, compute_day
+from .engine import Shift, compute_day, concede, week_start
 from .rules import RANK, Rules, applies
 from .schema import (attendance_day, emp_place, employee, holiday, holiday_cal, leave_app, raw_punch, regularization,
                      roster_day, roster_week, setting, shift, shift_alloc, sync_run)
@@ -75,6 +75,12 @@ class Shifts:
         hits = [a for a in self.alloc if a["eff"] <= d and (not a["till"] or a["till"] >= d) and applies(a["level"], a["target"], e)]
         return max(hits, key=lambda a: (RANK[a["level"]], a["eff"], a["id"])) if hits else None
 
+    def concession(self, emp: dict, d: str):
+        """The allocation in force that day, if it permits a late arrival or an early departure. The most specific
+        allocation applies as a whole: an employee's own one without a concession means no concession."""
+        a = self.allocation(emp, d)
+        return a if a and (a["late_n"] or a["early_n"]) else None
+
     def shift(self, code: str, d: str) -> Shift:
         vs = [s for s in self.shifts if s["code"] == code] or [s for s in self.shifts if s["code"] == "GEN"] or self.shifts
         live = [s for s in vs if s["eff"] <= d and (not s["till"] or s["till"] >= d)]
@@ -116,6 +122,8 @@ def process(c, emp_ids=None, start: str = "", end: str = "") -> int:
     if start > end or not emps:
         return 0
     R, S, H, cover = Rules(c), Shifts(c), holidays(c), coverage(c)
+    if any(a["late_n"] or a["early_n"] for a in S.alloc):       # one changed day can move the weekly count of the others
+        start, end = max(week_start(start), begin), min(clock.add_days(week_start(end), 6), today)
     punches: dict = {}
     for u, at in c.execute(select(raw_punch.c.user_id, raw_punch.c.at).where(raw_punch.c.at >= start, raw_punch.c.at <= end + " 23:59:59")):
         punches.setdefault((u, at[:10]), []).append(int(at[11:13]) * 60 + int(at[14:16]))
@@ -132,11 +140,14 @@ def process(c, emp_ids=None, start: str = "", end: str = "") -> int:
         c.execute(delete(attendance_day).where(attendance_day.c.emp_id == e["id"], attendance_day.c.d >= start, attendance_day.c.d <= end))
         if not e["bio"]:
             continue                               # not mapped to the device: listed for HR, never marked absent
+        mine = []
         for d in clock.days(max(start, e["doj"] or start), min(end, e["lwd"] or end)):
             sh, k = S.of(e, d), (e["id"], d)
             p = punches.get((e["bio"], d), [])
             r = compute_day(d, p, sh, R.values(d, S.at(e, d)), H.get(d, ""), leaves.get(k), regs.get(k), settled(cover, d, sh))
-            rows.append(dict(r, emp_id=e["id"], d=d, raw=",".join(map(str, sorted(p)))))
+            mine.append(dict(r, emp_id=e["id"], d=d, raw=",".join(map(str, sorted(p)))))
+        concede(mine, lambda d, e=e: S.of(e, d), lambda d, e=e: S.concession(e, d), lambda d, e=e: R.values(d, S.at(e, d)))
+        rows += mine
     if rows:
         c.execute(insert(attendance_day), rows)
     return len(rows)

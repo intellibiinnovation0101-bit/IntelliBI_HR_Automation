@@ -149,6 +149,10 @@ def apply(x: Ctx, rid: int) -> None:
             c.execute(update(leave_app).where(leave_app.c.id == l["id"]).values(days=n))
             if l["type"] == "EL" and l["status"] != "Pending":
                 ledger_add(c, e["id"], l["d1"], "Debit", l["days"] - n, f"Roster change · {l['id']}", f"LVR:{l['id']}:{rid}")
+            if l["type"] == "CO" and l["status"] != "Pending":
+                from . import compoff
+                compoff.release(c, l["id"])
+                compoff.use(c, e["id"], l["d1"], l["d2"], n, l["id"])
             history(x, e["id"], clock.today(), "Leave Recounted", f"{l['id']}: {l['days']:g} to {n:g} day(s) after the roster of the week of {rw['ws']}")
     from .notify import _queue                       # notify imports this module's neighbours; import here to stay acyclic
     mode = x.cfg.get("email_mode", "log")

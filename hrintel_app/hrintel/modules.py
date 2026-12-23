@@ -9,7 +9,7 @@ import re
 
 from sqlalchemy import delete, func, insert, select, update
 
-from . import clock, documents, flow, hiring, letters, offboarding, onboarding, payroll, performance, roster, seed, service
+from . import clock, compoff, documents, flow, hiring, letters, offboarding, onboarding, payroll, performance, roster, seed, service
 from .access import Ctx, Refuse
 from .schema import (check_item, check_template, criteria_set, doc_template, doc_version, incentive_rule, leave_app, notification_rule, quick_link, regularization, rule,
                      rule_version, salary_structure)
@@ -37,7 +37,8 @@ EVENTS = [("Late Arrival", "Punch-in after the shift start plus grace", "Employe
           ("Repeated Violations", "Monthly shortfalls above the threshold", "Employee", "Once per month", True, True), ("Pending Approval", "A request waits longer than its deadline", "Approver", "Once per request", False, False),
           ("Probation Completion", "30 days before the probation ends", "Reporting Manager", "Once", False, True),
           ("Roster Approved", "A weekly roster with the employee is approved or changed", "Employee", "Per event", False, False),
-          ("Roster Missing", "On Friday: no roster yet for next week of a flexible-schedule employee", "Reporting Manager", "Once per week", False, False)]
+          ("Roster Missing", "On Friday: no roster yet for next week of a flexible-schedule employee", "Reporting Manager", "Once per week", False, False),
+          ("Comp Off Credited", "Work on a holiday is approved and the comp off is credited", "Employee", "Per event", False, False)]
 FORM = ("Candidate Registration Form", "https://forms.gle/HfSX7jPm1ARDZXXA8", "Google Form")
 ONB_FORM = ("Employee Onboarding Form", "https://forms.gle/iCgkeh5BNdpS4fx87", "Google Form")   # sent once the selection is confirmed
 LINK_KINDS = ("Google Form", "Google Sheet", "Document", "Website")
@@ -70,6 +71,12 @@ def seed_missing(c) -> None:
             c.execute(insert(rule).values(id=rid, name=name, cat=cat, key=key, fmt=fmt, src=src))
             c.execute(insert(rule_version).values(rule_id=rid, ver=0, scope="Organization", target="", num=num, text="", prio=10, eff="2026-10-01", till="", status=DR, at=at,
                                                   reason="Sample value until the rule is decided"))
+    for rid, name, key, num, fmt in compoff.RULES:        # approved by the Director on 23 Dec 2026, so they start Active
+        if rid not in have:
+            c.execute(insert(rule).values(id=rid, name=name, cat="Leave", key=key, fmt=fmt, src=compoff.SOURCE))
+            c.execute(insert(rule_version).values(rule_id=rid, ver=1, scope="Organization", target="", num=num, text="", prio=10, eff=compoff.FROM, till="", status="Active", at=at,
+                                                  reason="Loaded with HRIntel from the approved proposal"))
+    compoff.activate(c)
     empty = lambda t: not c.execute(select(func.count()).select_from(t)).scalar()  # noqa: E731
     if empty(check_template):
         c.execute(insert(check_template), [dict(kind=k, sort=9000 if r == "last" else i * 10, name=n, owner=o, days=d, rule=r, active=True) for i, (k, n, o, d, r) in enumerate(onboarding.CHECKS)])
@@ -161,7 +168,7 @@ def ack(x: Ctx, d: dict):
     return msg
 
 
-PARTS_OF_SNAP = (hiring, onboarding, offboarding, payroll, documents, performance, roster)
+PARTS_OF_SNAP = (hiring, onboarding, offboarding, payroll, documents, performance, roster, compoff)
 ACTIONS: dict = {**service.ACTIONS, "policy.ack": ack, "ql.save": ql_save, "ql.step": ql_step, "ntf.save": ntf_save}
 for _m in (flow, *PARTS_OF_SNAP):
     ACTIONS.update(_m.ACTIONS)

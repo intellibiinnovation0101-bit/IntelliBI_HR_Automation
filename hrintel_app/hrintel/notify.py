@@ -45,7 +45,10 @@ def _queue(c, mode: str, key: str, event: str, emp: dict, copy: dict, subject: s
 
 
 def scan(c, cfg: dict) -> int:
-    """Creates the notices of completed days. Days before notices were first switched on are never announced."""
+    """Creates the notices of completed days. Days before notices were first switched on are never announced.
+    Every refresh ends here, so the comp off requests of worked holidays are raised first."""
+    from . import compoff
+    compoff.scan(c, cfg)
     today, mode = clock.today(), cfg.get("email_mode", "log")
     start = get_setting(c, "notices_from")
     if not start:

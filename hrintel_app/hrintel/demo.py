@@ -9,7 +9,7 @@ import random
 
 from sqlalchemy import insert, select, update
 
-from . import clock, demo_more, importer, notify, service
+from . import clock, demo_more, flow, importer, notify, service
 from .access import Ctx, Refuse
 from .attendance import holidays, process, put_setting
 from .schema import app_user, employee, employee_history, employee_salary, holiday, holiday_cal, leave_app, regularization
@@ -78,6 +78,26 @@ def _roster(c, keys, cfg: dict, today: str) -> None:
              "IBI-0010": "LS LS OFF LS LS LS GEN"}
     roster.save(d, dict(ws=ws, days={k: v.split() for k, v in week1.items()}))
     roster.save(_as(c, 6, keys, cfg), dict(ws=clock.add_days(ws, 7), days={k: v.split() for k, v in week2.items()}))
+
+
+def _concessions(c, today: str) -> None:
+    """Operations may leave 30 minutes early twice a week and arrive 30 minutes late once a week, from two weeks ago."""
+    from .schema import shift_alloc
+    c.execute(insert(shift_alloc).values(level="Department", target="Operations", code="GEN", eff=clock.add_days(today, -14 - clock.weekday(today)), timing="Fixed", off_mode="Shift",
+                                         off_days="", early_min=30, early_n=2, late_min=30, late_n=1, by_id="IBI-0002", at=clock.stamp()))
+
+
+def _comp_off(c, keys, cfg: dict, first: str) -> None:
+    """Requests of a worked holiday. In the sample company the rules count from its first month, not from January 2027."""
+    from . import compoff
+    from .schema import approval_step, comp_off, rule_version
+    c.execute(update(rule_version).where(rule_version.c.rule_id.like("R-CMP-%")).values(eff=first))
+    put_setting(c, "compoff_from", first)
+    compoff.scan(c, cfg)
+    for k, r in enumerate(c.execute(select(comp_off).order_by(comp_off.c.id)).mappings().all()):
+        s = c.execute(select(approval_step).where(approval_step.c.kind == "compoff", approval_step.c.rec == r["id"], approval_step.c.status == "Pending")).mappings().first()
+        if k % 2 == 0 and s:
+            flow.decide(_as(c, int(s["approver"][-4:]), keys, cfg), dict(id=s["id"], ok=True, reason=""))
 
 
 def build(c, keys, cfg: dict) -> None:
@@ -150,6 +170,10 @@ def build(c, keys, cfg: dict) -> None:
                 if m is not None:
                     log += 1
                     rows.append({"DeviceLogId": log, "UserId": str(n), "DeviceId": "1", "LogDate": f"{d} {m // 60:02d}:{m % 60:02d}:00", "_Source Table": "Sample"})
+    fest = max((d for d in H if first <= d < today), default="")
+    worked = [n for n, *_x in PEOPLE if n in (7, 8, 12, 14, 16)] if fest else []
+    for k, n in enumerate(worked):                          # they worked on the last holiday; one of them for half a day
+        rows += [{"DeviceLogId": 9100 + 2 * k + j, "UserId": str(n), "DeviceId": "1", "LogDate": f"{fest} {t}:00", "_Source Table": "Sample"} for j, t in enumerate(("10:02", "15:10" if k == 1 else "19:06"))]
     rows += [{"DeviceLogId": 9000 + i, "UserId": "41", "DeviceId": "1", "LogDate": f"{clock.add_days(today, -i)} 10:0{i}:00"} for i in range(3)]
     importer.store(c, rows, "Sample Data", clock.stamp())
 
@@ -168,6 +192,8 @@ def build(c, keys, cfg: dict) -> None:
     service.sensitive_save(hr, dict(id="IBI-0008", pan="ABCDE1234F", uan="100000004321", bank_name="Sample Bank", bank_account="123456784321", ifsc="SMPL0000123"))
     demo_more.fill(c, keys, cfg, _as)
     _roster(c, keys, cfg, today)
+    _concessions(c, today)
     process(c)
+    _comp_off(c, keys, cfg, first)
     put_setting(c, "notices_from", clock.add_days(today, -6))
     notify.scan(c, cfg)

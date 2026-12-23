@@ -55,7 +55,9 @@ attendance_day = Table(
     _c("orig_st", String(30)), Column("work", Integer, default=0), Column("eff", Integer, default=0),
     Column("credit", Integer, default=0), Column("short", Integer, default=0), Column("late", Integer, default=0),
     Column("early", Integer, default=0), _c("shift", String(20)), _c("src", String(60)), _c("reg_id", ID),
-    _c("leave_id", ID), _c("raw", String(400)), Index("ix_day_d", "d"))
+    _c("leave_id", ID), _c("raw", String(400)),
+    *[Column(n, Integer, nullable=False, default=0, server_default="0") for n in ("late_ok", "early_ok")],     # minutes a permitted concession covered
+    _c("conc", String(120)), Index("ix_day_d", "d"))
 shift = Table(
     "shift", md, Column("id", Integer, primary_key=True), _c("code", String(20)), _c("name"),
     Column("start_m", Integer, nullable=False), Column("end_m", Integer, nullable=False),
@@ -64,7 +66,8 @@ shift = Table(
 shift_alloc = Table(
     "shift_alloc", md, Column("id", Integer, primary_key=True), _c("level", String(20)), _c("target"),
     _c("code", String(20)), _c("eff", D), _c("by_id", ID), _c("at", TS), _c("till", D),
-    _c("timing", String(10)), _c("off_mode", String(10)), _c("off_days", String(20)))
+    _c("timing", String(10)), _c("off_mode", String(10)), _c("off_days", String(20)),
+    *[Column(n, Integer, nullable=False, default=0, server_default="0") for n in ("late_min", "late_n", "early_min", "early_n")])   # concessions: minutes, times per week
 # A weekly roster: one version of the plan for some employees in one Monday-to-Sunday week. The newest approved
 # version of a day wins; older versions stay as the schedule history.
 roster_week = Table(
@@ -100,6 +103,13 @@ leave_app = Table(
 leave_ledger = Table(
     "leave_ledger", md, Column("id", Integer, primary_key=True), _c("emp_id", ID, index=True), _c("d", D),
     _c("kind", String(20)), Column("qty", Float, nullable=False), _c("note"), _c("key", String(80), unique=True))
+# Comp off: one record per employee and worked holiday, so a second credit is impossible; comp_use says which leave used it
+comp_off = Table(
+    "comp_off", md, _c("id", ID, primary_key=True), _c("emp_id", ID, index=True), _c("d", D), _c("name"), Column("mins", Integer, nullable=False, default=0),
+    Column("days", Float, nullable=False, default=0), _c("status", String(30)), _c("on", D), _c("decided_by", ID), _c("decided_at", TS), _c("note", String(500)), _c("expires", D),
+    UniqueConstraint("emp_id", "d", name="uq_comp_off"))
+comp_use = Table("comp_use", md, Column("id", Integer, primary_key=True), _c("comp", ID, index=True), _c("leave_id", ID, index=True), Column("days", Float, nullable=False),
+                 UniqueConstraint("comp", "leave_id", name="uq_comp_use"))
 holiday_cal = Table("holiday_cal", md, Column("year", Integer, primary_key=True, autoincrement=False),
                     Column("stage", Integer, nullable=False, default=0), _c("by_id", ID), _c("appr_id", ID))
 holiday = Table("holiday", md, Column("id", Integer, primary_key=True), Column("year", Integer, nullable=False),

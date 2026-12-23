@@ -38,7 +38,7 @@ RULES = [
 ]
 LEAVE = [("EL", "Earned Leave", "1.5 days per month (18 per year)", A, True), ("LWP", "Leave Without Pay", "Unpaid; deducted in payroll", A, False),
          ("CL", "Casual Leave", "Pending policy", DR, True), ("SL", "Sick Leave", "Pending policy", DR, True),
-         ("CO", "Compensatory Off", "Pending policy", DR, True), ("ML", "Maternity Leave", "As per applicable law", DR, True),
+         ("CO", "Compensatory Off", "Earned by approved work on a holiday (Rules R-CMP-001 to 003)", A, True), ("ML", "Maternity Leave", "As per applicable law", DR, True),
          ("PTL", "Paternity Leave", "Pending policy", DR, True), ("BL", "Bereavement Leave", "Pending policy", DR, True),
          ("MRL", "Marriage Leave", "Pending policy", DR, True), ("OSL", "Other Special Leave", "Pending policy", DR, True)]
 

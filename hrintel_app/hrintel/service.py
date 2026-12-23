@@ -9,7 +9,7 @@ from sqlalchemy import and_, delete, func, insert, select, update
 from . import clock
 from .access import ROLES, Ctx, Forbidden, Refuse
 from .attendance import Shifts, coverage, holidays, process, put_setting, settled
-from .engine import assess, compute_day, week_start
+from .engine import assess, compute_day, concede, week_start
 from .rules import RANK, Rules, text_of
 from .schema import (app_user, attendance_day, audit_log, emp_place, employee, employee_history, employee_salary,
                      employee_sensitive, holiday, holiday_cal, leave_app, leave_ledger, leave_type, policy_ack,
@@ -198,6 +198,9 @@ def leave_apply(x: Ctx, d: dict):
         free = bal["avail"] - bal["pending"]
         if n > free:
             raise Refuse(f"Only {max(free, 0):g} day(s) are available. Choose Leave Without Pay or change the dates.", "type")
+    if t["code"] == "CO":
+        from . import compoff
+        compoff.check(x.c, x.id, a, b, n)
     appr = x.first_approver(x.id)
     if not appr:
         raise Refuse("No approver is set for you. Ask HR to set your reporting manager.")
@@ -223,8 +226,15 @@ def leave_decide(x: Ctx, d: dict):
             if days > balances(x.c, [emp["id"]])[emp["id"]]["avail"]:
                 raise Refuse("The Earned Leave balance no longer covers this application.")
             ledger_add(x.c, emp["id"], a["d1"], "Debit", -days, f"Earned Leave · {a['id']}", f"LV:{a['id']}")
+        if a["type"] == "CO":
+            from . import compoff
+            compoff.check(x.c, emp["id"], a["d1"], a["d2"], days, a["id"])
+            compoff.use(x.c, emp["id"], a["d1"], a["d2"], days, a["id"])
     if ok and cancel and a["type"] == "EL":
         ledger_add(x.c, emp["id"], a["d1"], "Debit", days, f"Leave cancelled · {a['id']}", f"LVX:{a['id']}")
+    if ok and cancel and a["type"] == "CO":
+        from . import compoff
+        compoff.release(x.c, a["id"])
     x.c.execute(update(leave_app).where(leave_app.c.id == a["id"]).values(
         status=status, days=days, decided_by=x.id, decided_at=clock.stamp(), decision_note=note))
     process(x.c, [emp["id"]], a["d1"], a["d2"])
@@ -271,7 +281,8 @@ def reg_create(x: Ctx, d: dict):
     if i is None and o is None:
         raise Refuse("Enter the requested in-time or out-time.", "req_in")
     rec = x.c.execute(select(attendance_day).where(attendance_day.c.emp_id == x.id, attendance_day.c.d == day)).mappings().first()
-    if not rec or rec["st"] in ("Weekly Off", "Holiday", "On Leave"):
+    worked_holiday = bool(rec and rec["raw"] and day in holidays(x.c))       # its hours decide the comp off
+    if not rec or rec["st"] in ("Weekly Off", "Holiday", "On Leave") and not worked_holiday:
         raise Refuse("There is no working day to correct on this date.", "d")
     a, b = i if i is not None else rec["in_m"], o if o is not None else rec["out_m"]
     if a is not None and b is not None and b <= a:
@@ -308,6 +319,8 @@ def reg_decide(x: Ctx, d: dict):
         status="Approved" if ok else "Rejected", decided_by=x.id, decided_at=clock.stamp(), decision_note=note))
     if ok:
         process(x.c, [r["emp_id"]], r["d"], r["d"])
+        from . import compoff
+        compoff.scan(x.c, x.cfg)
     audit(x, "Approved" if ok else "Rejected", f"Regularization {r['id']}", "Pending",
           "Attendance recalculated · original record preserved" if ok else note, r["emp_id"])
     return "Approved. Attendance recalculated and the original record preserved." if ok else "Request rejected."
@@ -584,7 +597,7 @@ def rule_propose(x: Ctx, d: dict):
         num = number(d, "num", 0, 100000)
         if num is None:
             raise Refuse("Enter the new value.", "num")
-        if r["key"] in ("hoursPerDay", "payDays", "probMonths", "hoursPerWeek") and num <= 0:
+        if r["key"] in ("hoursPerDay", "payDays", "probMonths", "hoursPerWeek", "compFull", "compValid") and num <= 0:
             raise Refuse("The value must be more than zero.", "num")
     else:
         text = txt(d, "text", "the rule", 1, 300)
@@ -642,6 +655,7 @@ def _simulate(x: Ctx, ym: str, R: Rules) -> dict:
             p = [int(z) for z in q["raw"].split(",") if z]
             days.append(dict(compute_day(q["d"], p, S.of(emp, q["d"]), R.values(q["d"], emp), H.get(q["d"], ""), lv, reg,
                                          settled(cover, q["d"], S.of(emp, q["d"]))), d=q["d"]))
+        concede(days, lambda z, emp=emp: S.of(emp, z), lambda z, emp=emp: S.concession(emp, z), lambda z, emp=emp: R.values(z, emp))
         a = assess(days, ym, lambda z, emp=emp: R.values(z, emp), hourly_rate(x.c, emp, ym, R))
         t["late"] += sum(1 for q in days if q["late"] and q["d"].startswith(ym))
         t["fineN"] += sum(q["kind"] == "Fine" for q in a["rows"])
@@ -726,6 +740,31 @@ def rule_withdraw(x: Ctx, d: dict):
     return "Change withdrawn. The current value stays in force."
 
 
+CONCESSIONS = (("early", "Early Departure"), ("late", "Late Arrival"))
+
+
+def _concessions(x: Ctx, d: dict, eff: str) -> dict:
+    """Minutes and times per week of each ticked concession; an unticked one is stored as none."""
+    out = {}
+    for k, name in CONCESSIONS:
+        m = n = 0
+        if d.get(k + "_on"):
+            m, n = number(d, k + "_min", 1, 240), number(d, k + "_n", 1, 7)
+            if m is None or m != int(m):
+                raise Refuse("Enter the permitted minutes as a whole number.", k + "_min")
+            if n is None or n != int(n):
+                raise Refuse("Enter how many times per week.", k + "_n")
+            grace = Rules(x.c).value("grace", eff)
+            if k == "late" and m <= grace:
+                raise Refuse(f"Enter more than {grace:g} minutes. The grace period already covers that.", "late_min")
+        out[k + "_min"], out[k + "_n"] = int(m), int(n)
+    return out
+
+
+def concession_text(a: dict) -> str:
+    return ", ".join(f"{name} {a[k + '_min']} min, {a[k + '_n']} per week" for k, name in CONCESSIONS if a[k + "_n"]) or "no concession"
+
+
 def shift_allocate(x: Ctx, d: dict):
     """A new allocation, or a change of one (`id`): one that has not started is changed in place; one that has started
     ends the day before the new effective date and the changed allocation follows it, so past days never change."""
@@ -750,7 +789,7 @@ def shift_allocate(x: Ctx, d: dict):
         off = str(d.get("off_day", ""))
         if off not in [str(i) for i in range(7)]:
             raise Refuse("Select the weekly off day." if off_mode == "Fixed" else "Select the usual weekly off day.", "off_day")
-    vals = dict(level=level, target=target, code=code, eff=eff, till=till, timing=timing, off_mode=off_mode, off_days=off, by_id=x.id, at=clock.stamp())
+    vals = dict(level=level, target=target, code=code, eff=eff, till=till, timing=timing, off_mode=off_mode, off_days=off, by_id=x.id, at=clock.stamp(), **_concessions(x, d, eff))
     if old and old["eff"] >= clock.today():
         x.c.execute(update(shift_alloc).where(shift_alloc.c.id == old["id"]).values(**vals))
     else:
@@ -762,8 +801,8 @@ def shift_allocate(x: Ctx, d: dict):
         x.c.execute(insert(shift_alloc).values(**vals))
     if old:
         audit(x, "Changed shift allocation", f"{old['level']} {x.name(old['target']) if old['level'] == 'Employee' else old['target'] or 'All employees'}",
-              f"{old['code']} from {old['eff']}{' to ' + old['till'] if old['till'] else ''} · {old['timing'] or 'Fixed'}, weekly off {(old['off_mode'] or 'Shift').lower()}", f"{code} from {eff}")
-    sched = ("roster" if timing == "Flexible" or off_mode == "Flexible" else "fixed") + f", weekly off {off_mode.lower()}" + (f" {DAYN[int(off)]}" if off else "")
+              f"{old['code']} from {old['eff']}{' to ' + old['till'] if old['till'] else ''} · {old['timing'] or 'Fixed'}, weekly off {(old['off_mode'] or 'Shift').lower()} · {concession_text(old)}", f"{code} from {eff} · {concession_text(vals)}")
+    sched = ("roster" if timing == "Flexible" or off_mode == "Flexible" else "fixed") + f", weekly off {off_mode.lower()}" + (f" {DAYN[int(off)]}" if off else "") + " · " + concession_text(vals)
     audit(x, "Allocated shift", f"{level} {x.name(target) if level == 'Employee' else target}", now=f"{code} from {eff}{' to ' + till if till else ''} · {sched}",
           emp=target if level == "Employee" else "")
     process(x.c, None, eff)
@@ -773,7 +812,7 @@ def shift_allocate(x: Ctx, d: dict):
         keep = [e["name"] for e in x.people.values() if e["status"] != "Relieved" and (level == "Organization" or e.get(LEVEL_FIELD[level]) == target)
                 and (S.allocation(e, eff) or {}).get("level") in [k for k, v in RANK.items() if v > RANK[level]]]
         if keep:
-            msg += f" {', '.join(keep[:6])}{' and others' if len(keep) > 6 else ''} keep{'s' if len(keep) == 1 else ''} their own allocation."
+            msg += f" {', '.join(keep[:6])}{' and others' if len(keep) > 6 else ''} keep{'s' if len(keep) == 1 else ''} their own allocation{', so this concession does not apply to them' if vals['late_n'] or vals['early_n'] else ''}."
     return msg
 
 
@@ -909,6 +948,8 @@ def month(x: Ctx, ym: str) -> dict:
         for r in rows:
             o = {k: r[k] for k in ("d", "st", "work", "eff", "credit", "short", "late", "early", "src")}
             o.update({"e": e, "in": r["in_m"], "out": r["out_m"], "sh": r["shift"], "raw": [int(z) for z in r["raw"].split(",") if z]})
+            if r["conc"]:
+                o.update(lok=r["late_ok"], eok=r["early_ok"], conc=r["conc"])
             if r["reg_id"]:
                 o["orig"] = {"in": r["orig_in"], "out": r["orig_out"], "st": r["orig_st"]}
             att.append(o)

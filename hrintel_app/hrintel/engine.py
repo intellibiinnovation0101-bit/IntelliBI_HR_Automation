@@ -97,6 +97,42 @@ def week_start(d: str) -> str:
     return add_days(d, -weekday(d))
 
 
+CONCEDED = ("Present", "Late", "Early Departure", "Missing Punch-In", "Missing Punch-Out")
+
+
+def concede(days: Sequence[dict], shift_of: Callable[[str], Shift], terms_of: Callable[[str], Optional[dict]],
+            v_for: Callable[[str], Dict[str, float]]) -> None:
+    """Applies the permitted late arrivals and early departures to the days of one employee, already judged by the
+    standard rules. `days` holds whole weeks (Monday to Sunday); the count of each kind starts again every week.
+
+    Permitted minutes count from the shift start or end, once a day per kind, in date order. A day over the minutes or
+    over the count keeps the standard result and uses nothing. Punches and worked minutes never change.
+    """
+    used: Dict[tuple, int] = {}
+    for r in sorted(days, key=lambda z: z["d"]):
+        r.update(late_ok=0, early_ok=0, conc="")
+        t = terms_of(r["d"])
+        if not t or r["st"] not in CONCEDED:
+            continue
+        sh, full, wk, said = shift_of(r["d"]), int(v_for(r["d"])["hoursPerDay"] * 60), week_start(r["d"]), []
+        # an arrival inside the grace needs a concession only when the day would be short of hours
+        late = max(0, r["in_m"] - sh.start) if r["in_m"] is not None and (r["late"] or r["short"]) else 0
+        for kind, n, name in (("late", late, "Late Arrival"), ("early", r["early"], "Early Departure")):
+            k = used.get((wk, kind), 0)
+            if 0 < n <= (t[kind + "_min"] or 0) and k < (t[kind + "_n"] or 0):
+                used[(wk, kind)] = k + 1
+                r[kind + "_ok"], r[kind] = n, 0
+                said.append(f"{name} {k + 1} of {t[kind + '_n']}")
+        ok = r["late_ok"] + r["early_ok"]
+        if ok:
+            r["conc"] = " · ".join(said)
+            if r["in_m"] is not None and r["out_m"] is not None:
+                r["short"] = max(0, r["short"] - ok)
+                r["credit"] = max(r["credit"], min(full, r["credit"] + ok))
+            if r["st"] in ("Late", "Early Departure"):
+                r["st"] = "Late" if r["late"] else "Early Departure" if r["early"] else "Present"
+
+
 def assess(days: Sequence[dict], ym: str, v_for: Callable[[str], Dict[str, float]],
            hourly_rate: Optional[float] = None) -> dict:
     """Working-hour shortfalls of one employee in one month, treated as the approved proposal says.

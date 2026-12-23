@@ -114,6 +114,11 @@ The connection uses plain HTTP: use it only inside the office network, or put it
 - A day is judged only when the source has been read until 2 hours after the shift end. Until then it shows Awaiting Data.
 - Rules, shifts and leave have effective dates: a change never rewrites earlier days. The person who proposes a change cannot approve it.
 - Earned Leave: 1.5 days on the 1st of each month. Every balance is the sum of its ledger.
+- Attendance concessions belong to a shift allocation: Early Departure and Late Arrival, each with minutes and times per week. Once a day per kind, Monday to Sunday,
+  counted in date order from the shift start or end. The required hours of that day fall by the minutes used. Over the minutes or the count, the standard rules apply.
+  The most specific allocation applies as a whole, so an employee's own allocation without a concession means none. An approved correction recounts the week.
+- Comp off: work on a published, mandatory holiday from 1 January 2027 raises one request to the reporting manager once the day is settled. 2 days from 8 hours, half of that
+  from the half-day limit, valid for 60 days from approval (rules R-CMP-001 to 003). It has its own balance and is used through Apply For Leave, earliest expiry first.
 
 ## Data protection
 
@@ -126,6 +131,6 @@ The connection uses plain HTTP: use it only inside the office network, or put it
 ## Files
 
 `hrintel/`: `engine.py` (calculation), `rules.py`, `attendance.py`, `importer.py`, `service.py` (actions), `access.py` (permissions),
-`flow.py` (approvals), `modules.py` (list of modules), `hiring.py`, `onboarding.py`, `offboarding.py`, `payroll.py`, `documents.py`, `letters.py` (PDF), `performance.py`,
+`flow.py` (approvals), `modules.py` (list of modules), `hiring.py`, `onboarding.py`, `offboarding.py`, `payroll.py`, `documents.py`, `letters.py` (PDF), `performance.py`, `compoff.py` (comp off for worked holidays),
 `snapshot.py` (what each role receives), `server.py`, `security.py`, `notify.py`, `employee_import.py`, `demo.py`, `demo_more.py`, `schema.py`, `seed.py`, `clock.py`.
-`web/`: the approved screens, plain JavaScript without a build step. Tests: `tests/test_hrintel.py`, `tests/test_hrintel_modules.py`. Log: `logs/hrintel.log`.
+`web/`: the approved screens, plain JavaScript without a build step. Tests: `tests/test_hrintel.py`, `tests/test_hrintel_modules.py`, `tests/test_hrintel_concessions.py`. Log: `logs/hrintel.log`.
