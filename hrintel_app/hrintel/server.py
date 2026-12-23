@@ -223,14 +223,20 @@ def create(cfg: dict, root: Path, worker: bool = True) -> FastAPI:
                 raise Refuse("Enter your name, not an e-mail address. The e-mail goes in Login E-Mail.", "name")
             v = dict(name=service.txt(d, "name", "your name", 1), dept=service.txt(d, "dept", "the department", 1),
                      desig=service.txt(d, "desig", "the designation", 1), doj=service.date(d, "doj", "the joining date"))
-            c.execute(insert(employee).values(id="IBI-0001", email=email, type="Full-Time", status="Active", created_at=clock.stamp(), **v))
-            c.execute(insert(app_user).values(emp_id="IBI-0001", email=email, hash=hash_password(d["new"]), active=True, valid_from=0,
+            # employees imported before the first login: the login joins the one with this e-mail, or takes the next number
+            same = c.execute(select(employee.c.id).where(func.lower(employee.c.email) == email)).scalar()
+            eid = same or ("IBI-0001" if not c.execute(select(employee.c.id).where(employee.c.id == "IBI-0001")).first()
+                           else service.next_id(c, employee, "IBI"))
+            if not same:
+                c.execute(insert(employee).values(id=eid, email=email, type="Full-Time", status="Active", created_at=clock.stamp(), **v))
+            c.execute(insert(app_user).values(emp_id=eid, email=email, hash=hash_password(d["new"]), active=True, valid_from=0,
                                               roles=",".join(r for r in (role, "Super Admin") if r)))
-            x = Ctx(c, dict(c.execute(select(employee)).mappings().one()), ["Super Admin"], h.keys, h.cfg)
-            service.history(x, x.id, v["doj"], "Joined", f"Joined as {v['desig']} in {v['dept']}")
-            service.ledger_add(c, x.id, max(clock.today()[:7] + "-01", v["doj"]), "Opening", 0, "Opening balance", f"OPEN:{x.id}")
+            x = Ctx(c, dict(c.execute(select(employee).where(employee.c.id == eid)).mappings().one()), ["Super Admin"], h.keys, h.cfg)
+            if not same:
+                service.history(x, x.id, v["doj"], "Joined", f"Joined as {v['desig']} in {v['dept']}")
+                service.ledger_add(c, x.id, max(clock.today()[:7] + "-01", v["doj"]), "Opening", 0, "Opening balance", f"OPEN:{x.id}")
             service.audit(x, "Created login", f"User {email}", now="First login")
-        return h.sign_in(request, {"ok": True}, "IBI-0001")
+        return h.sign_in(request, {"ok": True}, eid)
 
     @app.post("/api/login")
     def login(request: Request, d: dict = Body(...)):

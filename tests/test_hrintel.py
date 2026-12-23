@@ -562,3 +562,26 @@ def test_a_placeholder_holiday_year_gets_the_company_list_but_typed_rows_stay(w)
     days = {r["name"]: r["d"] for r in w.get(select(holiday).where(holiday.c.year == 2026))}
     assert days["Christmas"] == "2026-12-25" and days["Diwali (Lakshmi Puja)"] == "2026-11-08" and len(days) == 10
     assert any("typed" in r["name"] for r in w.get(select(holiday).where(holiday.c.year == 2027)))
+
+
+def test_first_login_after_employees_were_imported(tmp_path):
+    app = create({}, tmp_path, worker=False)
+    with app.state.h.engine.begin() as c:
+        c.execute(employee.insert().values(id="IBI-0001", name="Neha Bhavar", email="neha@x.in", type="Full-Time", status="Active", doj="2023-08-10",
+                                           dept="HR", desig="HR Manager", created_at="2026-12-23 10:00:00"))
+        c.execute(employee.insert().values(id="IBI-0002", name="Owner Name", email="o@x.in", type="Full-Time", status="Active", doj="2020-01-01",
+                                           dept="Management", desig="Director", created_at="2026-12-23 10:00:00"))
+    d = dict(name="Owner", dept="Management", desig="Director", doj="2020-01-01", role="Director", new="Passw0rd", confirm="Passw0rd")
+    c = TestClient(app, headers=H)
+    assert c.post("/api/first-run", json=dict(d, email="O@x.in")).status_code == 200        # joins the imported Director
+    assert c.get("/api/snap").json()["me"] == "IBI-0002"
+    app.state.h.engine.dispose()
+    (tmp_path / "b").mkdir()
+    app2 = create({}, tmp_path / "b", worker=False)
+    with app2.state.h.engine.begin() as c2:
+        c2.execute(employee.insert().values(id="IBI-0001", name="Neha Bhavar", email="neha@x.in", type="Full-Time", status="Active", doj="2023-08-10",
+                                            dept="HR", desig="HR Manager", created_at="2026-12-23 10:00:00"))
+    c = TestClient(app2, headers=H)
+    assert c.post("/api/first-run", json=dict(d, email="new@x.in")).status_code == 200      # IBI-0001 taken: the next number
+    assert c.get("/api/snap").json()["me"] == "IBI-0002"
+    app2.state.h.engine.dispose()
