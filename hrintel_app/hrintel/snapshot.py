@@ -72,11 +72,11 @@ def _tasks(x: Ctx, add, leaves, regs, rules, shifts, cals, ack, ends) -> None:
                     r["on"], clock.add_days(r["on"], 2), go, {"open": r["id"]}, not live, live)
     if x.can["approveRules"]:
         for r in rules:
-            if r["pending"] and not r["pending"]["mine"]:
+            if r["pending"] and (not r["pending"]["mine"] or "Director" in x.roles):
                 at = r["pending"]["at"]
                 add("T-" + r["id"], "approval", "Rule Approval", f"{r['id']} · {r['name']}", at, clock.add_days(at, 3), "cfg-rules", {"open": r["id"]})
         for s in shifts:
-            if s["status"] == "Pending Approval" and not s["mine"]:
+            if s["status"] == "Pending Approval" and (not s["mine"] or "Director" in x.roles):
                 add(f"T-SH{s['id']}", "approval", "Shift Approval", f"{s['name']} from {s['eff']}", today, today, "cfg-pol", {"tab": "shift"})
     year = int(today[:4])
     for k in cals:

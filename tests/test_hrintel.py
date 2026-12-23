@@ -295,6 +295,22 @@ def test_proposer_can_withdraw_shift_and_rule(w):
         w.do(1, "rule.decide", version=vid, ok=True)
     w.do(2, "rule.propose", id="R-ATT-001", num=15, eff="2026-12-24", reason="Traffic")
 
+
+def test_director_approves_own_configuration(w):
+    from hrintel.schema import shift, rule_version, audit_log
+    w.do(1, "shift.propose", code="LS", name="Late", start="12:00", end="21:00", off=[6], eff="2026-12-24", reason="Evening cover")
+    w.do(1, "shift.decide", id=w.get(select(shift).where(shift.c.code == "LS"))[0]["id"], ok=True)
+    w.do(1, "rule.propose", id="R-ATT-001", num=15, eff="2026-12-24", reason="Traffic")
+    w.do(1, "rule.decide", version=w.get(select(rule_version).where(rule_version.c.status == "Pending Approval"))[0]["id"], ok=True)
+    w.do(1, "hol.step", year=2027, step="submit")
+    w.do(1, "hol.step", year=2027, step="approve")
+    w.do(1, "hol.step", year=2027, step="publish")
+    acts = [r["act"] for r in w.get(select(audit_log))]
+    assert "Approved shift (own proposal)" in acts and "Approved rule (own proposal)" in acts and "Approved (own submission)" in acts
+    w.do(2, "rule.propose", id="R-ATT-001", num=20, eff="2026-12-25", reason="Traffic")
+    with pytest.raises(Forbidden):
+        w.do(2, "rule.decide", version=w.get(select(rule_version).where(rule_version.c.status == "Pending Approval"))[0]["id"], ok=True)
+
 def test_holiday_calendar_steps(w):
     with w.engine.begin() as c:
         c.execute(holiday.insert().values(year=2026, name="Festival Holiday (to be decided)", d="", type="Festival", mand="Mandatory"))

@@ -26,8 +26,8 @@ CAPS = {  # capability -> roles that hold it
     "personal": {"Director", "HR Head", "HR Executive"},             # date of birth, personal contacts
     "sensitive": {"Director", "HR Head", "Finance Head"},            # bank, PAN, UAN, PF, ESIC (masked, logged)
     "sensEdit": {"HR Head"}, "empEdit": {"HR Head", "HR Executive"}, "salaryEdit": {"HR Head"},
-    "decideAll": {"HR Head"}, "ruleHR": {"HR Head"}, "rulePay": {"Finance Head"}, "approveRules": {"Director"},
-    "holEdit": {"HR Head"}, "holApprove": {"Director"}, "bioMap": {"HR Head", "HR Executive"},
+    "decideAll": {"HR Head"}, "ruleHR": {"HR Head", "Director"}, "rulePay": {"Finance Head"}, "approveRules": {"Director"},
+    "holEdit": {"HR Head", "Director"}, "holApprove": {"Director"}, "bioMap": {"HR Head", "HR Executive"},
     "refresh": {"Director", "HR Head", "HR Executive", "Super Admin"}, "users": {"Super Admin"},
     "audit": {"Director", "HR Head", "Super Admin"}, "integ": {"Director", "Super Admin"},
     "export": {"Director", "HR Head", "Finance Head"}, "notices": {"Director", "HR Head"},

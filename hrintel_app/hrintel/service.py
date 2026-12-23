@@ -542,18 +542,24 @@ def hol_step(x: Ctx, d: dict):
         miss = sum(not r["d"] for r in rows)
         if miss or not rows:
             raise Refuse(f"{miss} holiday(s) have no date yet. Set every date or remove the row first." if rows else "Add the holidays first.")
-    if to == 2 and cal["by_id"] == x.id:
+    if to == 2 and cal["by_id"] == x.id and not director(x):
         raise Refuse("The calendar must be approved by someone other than the person who submitted it.")
     who = {1: {"by_id": x.id}, 2: {"appr_id": x.id}}.get(to, {})
     x.c.execute(update(holiday_cal).where(holiday_cal.c.year == y).values(stage=to, **who))
     label = ["Returned to draft", "Submitted for review", "Approved", "Published"][to]
-    audit(x, label, f"Holiday Calendar {y}")
+    audit(x, label + (" (own submission)" if to == 2 and cal["by_id"] == x.id else ""), f"Holiday Calendar {y}")
     if to == 3:
         process(x.c, None, f"{y}-01-01", f"{y}-12-31")
     return f"Holiday Calendar {y}: {label.lower()}."
 
 
 # ── rules and shifts: proposed by HR or Finance, approved by the Director ───
+def director(x: Ctx) -> bool:
+    """The Director may approve a configuration change (shift, rule, holiday calendar) that they proposed
+    themselves; the audit log marks it as their own. Everyone else needs a second person."""
+    return "Director" in x.roles
+
+
 def _target(x: Ctx, level: str, target: str, key: str) -> str:
     if level not in RANK:
         raise Refuse("Select the level.", key)
@@ -596,7 +602,7 @@ def rule_decide(x: Ctx, d: dict):
     this = rule_version.c.id == v["id"]
     if v["status"] not in ("Pending Approval", "Draft"):
         raise Refuse("This version is already decided.")
-    if v["by_id"] == x.id:
+    if v["by_id"] == x.id and not director(x):
         raise Refuse("A rule must be approved by someone other than the person who proposed it.")
     if not ok:
         if v["status"] == "Draft":
@@ -610,7 +616,7 @@ def rule_decide(x: Ctx, d: dict):
     x.c.execute(update(rule_version).where(same, rule_version.c.status == "Active").values(status="Superseded", till=clock.add_days(v["eff"], -1)))
     x.c.execute(update(rule_version).where(same, rule_version.c.status == "Draft").values(status="Replaced"))
     x.c.execute(update(rule_version).where(this).values(status="Active", ver=max(v["ver"], 1), appr_id=x.id, decided_at=clock.stamp()))
-    audit(x, "Approved rule", f"{r['id']} · {r['name']}", v["status"], f"Active · {text_of(r['fmt'], v['num'], v['text'])} from {v['eff']}")
+    audit(x, "Approved rule" + (" (own proposal)" if v["by_id"] == x.id else ""), f"{r['id']} · {r['name']}", v["status"], f"Active · {text_of(r['fmt'], v['num'], v['text'])} from {v['eff']}")
     if v["eff"] <= clock.today():
         process(x.c, None, v["eff"])
     return f"Rule {r['id']} is active from {dt.date.fromisoformat(v['eff']):%d %b %Y}."
@@ -679,12 +685,12 @@ def shift_decide(x: Ctx, d: dict):
     s, ok = one(x.c, shift, d.get("id")), bool(d.get("ok"))
     if s["status"] != "Pending Approval":
         raise Refuse("This change is already decided.")
-    if s["by_id"] == x.id:
+    if s["by_id"] == x.id and not director(x):
         raise Refuse("A shift must be approved by someone other than the person who proposed it.")
     if ok:
         x.c.execute(update(shift).where(shift.c.code == s["code"], shift.c.status == "Active").values(status="Superseded", till=clock.add_days(s["eff"], -1)))
     x.c.execute(update(shift).where(shift.c.id == s["id"]).values(status="Active" if ok else "Rejected", appr_id=x.id))
-    audit(x, "Approved shift" if ok else "Rejected shift", f"Shift {s['code']}", "Pending Approval", "Active" if ok else "Rejected")
+    audit(x, ("Approved shift" + (" (own proposal)" if s["by_id"] == x.id else "")) if ok else "Rejected shift", f"Shift {s['code']}", "Pending Approval", "Active" if ok else "Rejected")
     if ok and s["eff"] <= clock.today():
         process(x.c, None, s["eff"])
     return "Shift approved." if ok else "Shift change rejected."
