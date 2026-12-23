@@ -6,7 +6,7 @@ function whoOutside(ev){ if(!ev.target.closest('.whow')) closeWho(); }
 document.addEventListener('keydown', ev => { if(ev.key==='Escape' && !$('#whomenu').hidden){ ev.preventDefault(); closeWho(true); } });
 const inp = (id, label, type='text', extra='') => field('f_'+id, label, `<input type="${type}" id="f_${id}" ${extra}>`, {req:1});
 function box(title, msg, body, button){
-  ['#nav','#who','#bell','#out','.topbar'].forEach(q => { $(q).hidden = true; }); closeWho(); $('#vas').innerHTML = ''; closeOv(); document.title = title+' · IntelliBI HRIntel';
+  ['#nav','#who','#helpbtn','#bell','#out','.topbar'].forEach(q => { $(q).hidden = true; }); closeWho(); hcClose(); $('#vas').innerHTML = ''; closeOv(); document.title = title+' · IntelliBI HRIntel';
   $('#main').innerHTML = `<div class="login"><div class="card"><div class="brand" role="img" aria-label="IntelliBI HRIntel"><img src="intellibi_logo.png" alt="IntelliBI"><span class="bsep"></span><span class="bnm"><span class="si"><span class="si-s">HR</span><span class="si-i">Intel</span></span></span></div><div><h2>${title}</h2><div class="sm mut">${msg}</div></div>${body ? `<form id="lf" novalidate>${body}<div class="note err" id="lerr" role="alert" hidden></div><button class="b" type="submit">${button}</button></form>` : ''}</div></div>`;
   const f = $('#lf input'); if(f) f.focus();
 }
@@ -51,7 +51,7 @@ async function open(){
   load(await api('snap')); MASK = {};
   if(D.cfg.demo){ $('#tag').className = 'tag'; $('#tag').textContent = 'Sample Data'; const cur = { 'IBI-0001':'D','IBI-0002':'H','IBI-0004':'F','IBI-0006':'M','IBI-0008':'E','IBI-0018':'S' }[D.me];
     $('#vas').innerHTML = `<label class="vas" for="roleSel">Viewing As <select id="roleSel" data-ch="viewAs">${INFO.personas.map(p => opt(p[0], p[1], cur)).join('')}</select></label>`; }
-  const h = location.hash.slice(1); go(V[h] ? h : firstRoute(), {}, {replace:true});
+  const h = location.hash.slice(1); if(h==='help') history.replaceState(null, '', '#'+firstRoute()); go(V[h] ? h : firstRoute(), {}, {replace:true}); if(h==='help') hcOpen();
 }
 (async () => {
   try {

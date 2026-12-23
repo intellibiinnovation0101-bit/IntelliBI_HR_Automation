@@ -12,11 +12,11 @@ import threading
 from pathlib import Path
 
 from fastapi import Body, FastAPI, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, insert, select, update
 
-from . import clock, demo, documents, employee_import, importer, modules, notify, seed, service, snapshot, tls
+from . import clock, demo, documents, employee_import, help as helpmod, importer, modules, notify, seed, service, snapshot, tls
 from . import sso_glue                      # 23-Dec-2026: IntelliBI sign-in (Phase 2; off unless config/sso.json enables it)
 from .access import Ctx, Forbidden, Refuse
 from .attendance import get_setting, process, put_setting
@@ -434,6 +434,27 @@ def create(cfg: dict, root: Path, worker: bool = True, sso_config=None) -> FastA
         with h.lock, h.engine.begin() as c:
             res = fn(h.caller(c, request), d)
         return _answer(request, res)
+
+    # ── Help Centre ─────────────────────────────────────────────────────────
+    @app.get("/api/help")
+    def help_manual(request: Request):
+        with h.engine.connect() as c:
+            letters = h.caller(c, request).letters
+        manual = helpmod.load()
+        if not manual:
+            return JSONResponse({"error": "The Help Centre is not available on this server."}, 503)
+        return dict(manual, letters=letters)
+
+    @app.get("/help/img/{name}")
+    def help_image(request: Request, name: str):
+        with h.engine.connect() as c:
+            h.caller(c, request)
+        found = helpmod.image(name)
+        return FileResponse(found[0], media_type=found[1]) if found else JSONResponse({"error": "This picture does not exist."}, 404)
+
+    @app.get("/help")
+    def help_page():
+        return FileResponse(WEB / "help.html")           # the page itself holds nothing; the manual needs a login
 
     app.mount("/", StaticFiles(directory=WEB, html=True, check_dir=False), name="web")
     if worker and not h.demo:

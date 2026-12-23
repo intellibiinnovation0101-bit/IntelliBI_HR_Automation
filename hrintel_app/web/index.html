@@ -7,7 +7,7 @@
 <link rel="icon" href="/favicon.ico?v=2" sizes="16x16 32x32 48x48">
 <link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
-<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="app.css"><link rel="stylesheet" href="help.css">
 </head>
 <body>
 <header class="topbar"><div class="in">
@@ -15,6 +15,7 @@
   <span id="tag"></span>
   <span class="sp"></span>
   <span id="vas"></span>
+  <button class="hc-btn" id="helpbtn" type="button" title="Help Centre" aria-label="Help Centre" aria-haspopup="dialog" aria-expanded="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.6"/><path d="M9.55 9.35a2.55 2.55 0 0 1 4.96.85c0 1.7-2.51 2.24-2.51 3.75"/><circle cx="12" cy="17.05" r="1.05" fill="currentColor" stroke="none"/></svg></button>
   <button class="bell" id="bell" data-go="tasks" aria-label="My Tasks" title="My pending tasks" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span id="bellc"></span></button>
   <div class="whow"><button class="who" id="who" type="button" data-act="userMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="whomenu" hidden></button>
     <div class="whomenu" id="whomenu" role="menu" aria-label="My account" hidden></div></div>
@@ -23,7 +24,7 @@
 <div class="layout" id="layout"><nav class="sidenav" id="nav" aria-label="Main menu" hidden></nav><main class="wrap" id="main" tabindex="-1"><div class="skel" style="width:40%"></div><div class="skel" style="width:60%"></div></main></div>
 <div id="ov"></div><div id="toast" role="status" aria-live="polite"></div>
 <noscript>HRIntel needs JavaScript.</noscript>
-<script src="ui.js"></script><script src="screens-core.js"></script><script src="screens-admin.js"></script><script src="screens-life.js"></script><script src="screens-pay.js"></script><script src="screens-mgmt.js"></script><script src="screens-roster.js"></script><script src="start.js"></script>
+<script src="ui.js"></script><script src="screens-core.js"></script><script src="screens-admin.js"></script><script src="screens-life.js"></script><script src="screens-pay.js"></script><script src="screens-mgmt.js"></script><script src="screens-roster.js"></script><script src="help.js"></script><script src="start.js"></script>
 <script src="/sso/switcher.js" defer></script>
 </body>
 </html>

@@ -47,6 +47,13 @@ Let your accountant confirm these values before the first live month.
 It does not transfer money, file returns, sign an offer or send a WhatsApp message. "Sent", "signed", "paid" and "filed" are recorded by a person.
 It does not end an employment or issue a warning without the approvals of the workflow. Nobody approves their own request.
 
+## Help Centre
+
+The **?** in the header opens the Help Centre; **Open full manual** (`/help`) shows everything on one page for reading or printing.
+Both are built from one file, `hrintel_app/help/user_manual.md`; its first lines explain the format. Edit, save and reload the page.
+Pictures are in `hrintel_app/help/img` and are taken from the sample data only. When a screen, button or rule changes, change its topic in the same release
+and add `new: YYYY-MM-DD`; `tests/test_hrintel_help.py` fails when a menu page has no topic, a link is broken or a picture is missing.
+
 ## Office PC (production)
 
 HRIntel runs on the office PC that holds the attendance database; the Dell is for development.

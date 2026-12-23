@@ -128,7 +128,7 @@ function buildNav(){
         <ul class="sub">${kids.map(c => `<li><a class="sn ${S.route===c[0]?'active':''}" data-go="${c[0]}">${c[1]}</a></li>`).join('')}</ul></li>`; }).join('') + '</ul>';
   }
   n.innerHTML = h + '</div>';
-  const u = me(), open = taskList().filter(t => !t.done).length; n.hidden = $('#who').hidden = $('#bell').hidden = $('.topbar').hidden = false;
+  const u = me(), open = taskList().filter(t => !t.done).length; n.hidden = $('#who').hidden = $('#helpbtn').hidden = $('#bell').hidden = $('.topbar').hidden = false;
   $('#who').innerHTML = `<span class="av" aria-hidden="true">${ini(u.name)}</span><span class="nm">${esc(u.name)}</span>${ic('down','chev')}`; $('#who').title = (u.email ? u.email+' · ' : '')+mainRole()+' · My account';
   $('#out').hidden = !!D.cfg.demo;
   $('#bellc').innerHTML = open ? `<span class="nb">${open}</span>` : '';
