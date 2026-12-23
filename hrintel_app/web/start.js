@@ -17,7 +17,17 @@ function onForm(path, extra={}){
     catch(e){ const x = e.field && document.getElementById('f_'+e.field+'-e'); if(x) x.textContent = e.message; else { err.textContent = e.message; err.hidden = false; } b.disabled = false; } });
 }
 const pwFields = () => inp('new','New Password','password','autocomplete="new-password"') + inp('confirm','Repeat The Password','password','autocomplete="new-password"') + '<div class="xs mut">At least 8 characters, with a letter and a number.</div>';
-function signIn(){ box('Sign In', 'Use your HRIntel login.', inp('email','E-Mail','email','autocomplete="username"') + inp('password','Password','password','autocomplete="current-password"') + '<div class="xs mut">No login or a forgotten password? Ask your HRIntel Super Admin for a one-time link.</div>', 'Sign In'); onForm('login'); }
+function signIn(){ box('Sign In', 'Use your HRIntel login.', inp('email','E-Mail','email','autocomplete="username"') + inp('password','Password','password','autocomplete="current-password"') + '<div class="xs mut">No login or a forgotten password? Ask your HRIntel Super Admin for a one-time link.</div>', 'Sign In'); onForm('login'); ssoOffer(); }
+// 23-Dec-2026: IntelliBI sign-in. Shadow: a button beside the normal form. Enforce: straight to IntelliBI (the Director's own login
+// stays reachable at /?local only while break-glass is switched on).
+async function ssoOffer(){
+  try {
+    const s = await (await fetch('/sso/status', { cache:'no-store' })).json();
+    if(!s.enabled || !$('#lf')) return;
+    if(s.mode === 'enforce' && !(s.break_glass && /[?&]local\b/.test(location.search))){ location.replace('/sso/login'); return; }
+    $('#lf').insertAdjacentHTML('afterend', '<div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--line,#dfe5ee)"><a class="b" id="ibisso" href="/sso/login" style="display:flex;align-items:center;justify-content:center;text-decoration:none;width:100%">Sign in with IntelliBI</a></div>');
+  } catch(e){ /* the normal sign-in stays */ }
+}
 function firstRun(){
   if(!INFO.local) return box('HRIntel Is Not Set Up Yet', 'Open HRIntel on the computer where it runs to create the first login.');
   box('Create The First Login', 'This person becomes the Super Admin and can give logins to everyone else.', inp('name','Your Name','text','autocomplete="name"') + inp('desig','Designation') + inp('dept','Department') + inp('doj','Joining Date','date') + field('f_role','Also', `<select id="f_role">${opt('Director','Director')}${opt('HR Head','HR Head')}${opt('','Super Admin only')}</select>`) + inp('email','Login E-Mail','email','autocomplete="username"') + pwFields(), 'Create Login'); onForm('first-run'); }
@@ -32,7 +42,9 @@ Object.assign(A, {
   pwForm(){ closeWho(); ov('Change Password', `<div class="fg">${inp('old','Current Password','password','autocomplete="current-password"')}<div></div>${pwFields()}</div>`, btn('Change Password','pwSave')); },
   async pwSave(){ const v = {}; ['old','new','confirm'].forEach(k => { v[k] = $('#f_'+k).value; $('#f_'+k+'-e').textContent = ''; });
     try { const r = await api('change-password', v); closeOv(); toast(r.message, 'ok'); } catch(e){ const x = e.field && document.getElementById('f_'+e.field+'-e'); if(x) x.textContent = e.message; else toast(e.message, 'er'); } },
-  async signOut(){ try { await api('logout', {}); } finally { D = null; S.hist = []; S.route = ''; MASK = {}; location.hash = ''; signIn(); } },
+  async signOut(){ let out = {}; try { out = await api('logout', {}) || {}; } finally { D = null; S.hist = []; S.route = ''; MASK = {}; location.hash = ''; }
+    if(out.sso_logout){ location.href = out.sso_logout; return; }       // 23-Dec-2026: signed in through IntelliBI: one logout for every application
+    signIn(); },
   async viewAs(role){ try { await api('demo/as', { role }); load(await api('snap')); S.hist = []; MASK = {}; closeOv(); const ri = routeInfo(S.route); go(ri && is(ri.c[2]) ? S.route : firstRoute(), {}, {replace:true}); toast('Viewing as '+INFO.personas.find(p => p[0]===role)[1]); } catch(e){ toast(e.message, 'er'); } }
 });
 async function open(){

@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, insert, select, update
 
 from . import clock, demo, documents, employee_import, importer, modules, notify, seed, service, snapshot, tls
+from . import sso_glue                      # 23-Dec-2026: IntelliBI sign-in (Phase 2; off unless config/sso.json enables it)
 from .access import Ctx, Forbidden, Refuse
 from .attendance import get_setting, process, put_setting
 from .schema import app_user, employee, open_engine
@@ -59,6 +60,7 @@ class App:
         self.engine, self.keys = open_engine(url), Keys(keys)
         self.cookie = "hrintel_demo" if self.demo else "hrintel"
         self.lock, self.logins, self.stop = threading.RLock(), Throttle(), threading.Event()
+        self.sso = None                      # 23-Dec-2026: set by create() (hrintel/sso_glue.py)
         with self.engine.begin() as c:
             seed.run(c)
             modules.seed_missing(c)
@@ -69,6 +71,8 @@ class App:
         t = self.keys.read_token(request.cookies.get(self.cookie, ""))
         u = c.execute(select(app_user).where(app_user.c.emp_id == t[0])).mappings().first() if t else None
         if not u or not u["active"] or t[1] < u["valid_from"]:
+            raise SignIn()
+        if self.sso is not None and self.sso.refusal(request, u["emp_id"]):   # 23-Dec-2026: IntelliBI sign-in (enforce mode)
             raise SignIn()
         e = c.execute(select(employee).where(employee.c.id == u["emp_id"])).mappings().one()
         return Ctx(c, dict(e), u["roles"].split(","), self.keys, self.cfg)
@@ -139,11 +143,41 @@ class App:
                     break
 
 
-def create(cfg: dict, root: Path, worker: bool = True) -> FastAPI:
+def create(cfg: dict, root: Path, worker: bool = True, sso_config=None) -> FastAPI:
     h = App(cfg, Path(root))
     app = FastAPI(title="HRIntel", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.h = h
     tc = tls.config(cfg, Path(root))
+
+    # 23-Dec-2026: IntelliBI sign-in (Phase 2). HRIntel keeps its own roles; IntelliBI says who the person is.
+    h.sso = None if h.demo else sso_glue.load(Path(root), sso_config)
+    if h.sso is not None:
+        def _sso_issue(request, ident, resp) -> bool:
+            from sqlalchemy.exc import IntegrityError
+            emp, email = ident["sub"], str(ident.get("email") or "").strip().lower()
+            try:
+                with h.lock, h.engine.begin() as c:
+                    e = c.execute(select(employee).where(employee.c.id == emp)).mappings().first()
+                    if not e or e["status"] not in sso_glue.LOGIN_STATUSES:
+                        return False
+                    u = c.execute(select(app_user).where(app_user.c.emp_id == emp)).mappings().first()
+                    if u is None:
+                        if "@" not in email:
+                            return False
+                        c.execute(insert(app_user).values(emp_id=emp, email=email, hash="", active=True, valid_from=0, roles="Employee"))
+                        x = Ctx(c, dict(e), [], h.keys, h.cfg)
+                        service.audit(x, "Created login", f"User {email}", now="IntelliBI sign-in", emp=emp)
+                        h.sso.stats["provisioned"] += 1
+                    elif not u["active"]:
+                        return False
+                    c.execute(update(app_user).where(app_user.c.emp_id == emp).values(last_login=clock.stamp()))
+            except IntegrityError:
+                return False
+            resp.set_cookie(h.cookie, h.keys.token(emp), max_age=SESSION_HOURS * 3600, httponly=True, samesite="strict",
+                            secure=request.url.scheme == "https")
+            return True
+
+        app.include_router(h.sso.client.router(issue_local=_sso_issue, clear_local=lambda resp: resp.delete_cookie(h.cookie)))
 
     def local(request: Request) -> bool:
         """On this computer, under its own name (a web page elsewhere cannot point a browser here)."""
@@ -156,7 +190,7 @@ def create(cfg: dict, root: Path, worker: bool = True) -> FastAPI:
             to = tls.redirect_url(tc, request.headers.get("host", ""), request.url.path, request.url.query)
             if to:
                 return Response(status_code=308, headers={"Location": to})
-        if request.method == "POST":
+        if request.method == "POST" and request.url.path != "/sso/backchannel-logout":   # 23-Dec-2026: signed by IntelliBI, no browser involved
             # browsers cannot add this header from another site, so a foreign page cannot trigger an action
             if request.headers.get("x-hrintel") != "1":
                 return JSONResponse({"error": "This request did not come from HRIntel."}, 403)
@@ -250,16 +284,28 @@ def create(cfg: dict, root: Path, worker: bool = True) -> FastAPI:
             h.logins.failed("u:" + email)
             h.logins.failed("i:" + ip)
             return JSONResponse({"error": "The e-mail or the password is not correct."}, 400)
+        if h.sso is not None and not h.sso.local_login_allowed(u["emp_id"]):   # 23-Dec-2026: IntelliBI sign-in only (enforce mode)
+            return JSONResponse({"error": "Please sign in with IntelliBI."}, 403)
         h.logins.reset("u:" + email)
         with h.lock, h.engine.begin() as c:
             c.execute(update(app_user).where(app_user.c.emp_id == u["emp_id"]).values(last_login=clock.stamp()))
         return h.sign_in(request, {"ok": True}, u["emp_id"])
 
     @app.post("/api/logout")
-    def logout():
-        r = JSONResponse({"ok": True})
+    def logout(request: Request):
+        r = JSONResponse({"ok": True, "sso_logout": h.sso.client.logout_path(request) if h.sso is not None else ""})   # 23-Dec-2026: one logout for every application
         r.delete_cookie(h.cookie)
         return r
+
+    @app.get("/api/sso/stats")
+    def sso_stats(request: Request):
+        """23-Dec-2026: what the shadow check has seen (Super Admin only)."""
+        with h.engine.connect() as c:
+            x = h.caller(c, request)
+        if "Super Admin" not in x.roles:
+            raise Forbidden("Only a Super Admin can see this.")
+        return {"mode": (h.sso.cfg.mode if h.sso.cfg.enabled else "off") if h.sso is not None else "off",
+                "stats": dict(h.sso.stats) if h.sso is not None else {}}
 
     def _store(c, u, d) -> None:
         f, m = password_problem(str(d.get("new") or ""), str(d.get("confirm") or ""), u["email"])
