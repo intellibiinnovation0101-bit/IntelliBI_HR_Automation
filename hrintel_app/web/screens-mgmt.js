@@ -67,17 +67,34 @@ V['rep'] = { t:'Reports', d:'Each report opens the live screen with the right fi
   return R.map(g => { const items = g[1].filter(open); return items.length ? card(g[0], '<div class="xl">' + items.map(x => `<div class="it"><div><div class="tt">${x[0]}</div><div class="ss">${x[1]}</div></div><div class="rr"><button class="b s view" data-go="${x[2]}" data-p="${J(x[3]||{})}">Open Report</button></div></div>`).join('') + '</div>') + gap : ''; }).join(''); } };
 
 /* ================= Quick Links ================= */
-V['ql'] = { t:'Quick Links', act:() => can('links') ? btn('Add Quick Link','qlForm') : '', r(){ const adm = can('links'), rows = D.ql.filter(q => q.on || adm);
-  return (rows.length ? '<div class="g g3">' + rows.map(q => `<div class="card sc"><div class="ct">${esc(q.title)} ${q.on?'':pill('Disabled','gry')}</div><div class="sm mut">${esc(q.kind)}</div><div class="sm" style="overflow-wrap:anywhere">${esc(q.url)}</div>
-    <div class="tb" style="margin:8px 0 0"><a class="b s" href="${esc(q.url)}" target="_blank" rel="noopener">Open Link</a>${btn('Copy Link','qlCopy',q.url,'s sec')}${/registration/i.test(q.title) && is('DH') ? btn('Share via WhatsApp','waShare',null,'s wa') : ''}</div>
-    ${adm ? `<div class="tb" style="margin:8px 0 0;padding-top:8px;border-top:1px solid var(--line)">${btn('Edit','qlForm',q.id,'s sec')}${btn(q.on?'Disable':'Enable','qlStep',[q.id,'toggle'],'s sec')}${btn('Move Up','qlStep',[q.id,'up'],'s sec')}${btn('Move Down','qlStep',[q.id,'down'],'s sec')}${btn('Remove','qlDel',q.id,'s sec')}</div>` : ''}</div>`).join('') + '</div>' : '<div class="card empty"><b>No Quick Links</b></div>'); } };
+/* The cards look like the SalesIntel Quick Links cards. The whole card is one action: a form is shared on WhatsApp, any other link opens. Administration is in Manage Links. */
+const QCOL = [['#035fff','#eef4ff'],['#6a3fd1','#f3eefe'],['#0b8a5b','#e8f7f0'],['#e0561b','#fff2ea'],['#0085a6','#e6f6fa'],['#d81b6a','#fff0f6']];
+const QICON = {
+  form:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6M9 16h4"/></svg>',
+  sheet:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/></svg>',
+  doc:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8"/></svg>',
+  web:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
+  wa:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm5.3 14.1c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3.3-.7-2.8-1.1-4.5-4-4.7-4.2-.1-.2-1.1-1.5-1.1-2.9s.7-2 1-2.3c.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.8 2c.1.2.1.4 0 .5l-.4.6-.4.4c-.1.1-.3.3-.1.6.1.3.6 1.1 1.4 1.7 1 .9 1.8 1.1 2.1 1.3.3.1.4.1.6-.1l.8-1c.2-.3.4-.2.6-.1l1.9.9c.3.1.4.2.5.3.1.2.1.7-.1 1.3z"/></svg>' };
+const qlReg = q => /registration/i.test(q.title), qlOnb = q => /onboarding form/i.test(q.title);
+const qlDesc = q => qlReg(q) ? 'For people who apply for a job at IntelliBI.' : qlOnb(q) ? 'For selected people, before they join.' : '';
+const qlCard = (q, i) => { const c = QCOL[i % QCOL.length], share = q.kind==='Google Form', icn = { 'Google Form':'form', 'Google Sheet':'sheet', Document:'doc' }[q.kind] || 'web', st = `style="--qc:${c[0]};--qcbg:${c[1]}"`;
+  const body = `<span class="qc-ic">${QICON[icn]}</span><span class="qc-t">${esc(q.title)}</span><span class="qc-d">${qlDesc(q)}</span><span class="qc-f"><span class="qc-k">${esc(q.kind)}</span>${share ? `<span class="qc-wa">${QICON.wa}Share via WhatsApp</span>` : '<span class="qc-go">Open →</span>'}</span>`;
+  return share ? `<button type="button" class="qcard" ${st} data-act="qlShare" data-arg="${J(q.id)}">${body}</button>` : `<a class="qcard" ${st} href="${esc(q.url)}" target="_blank" rel="noopener noreferrer">${body}</a>`; };
+V['ql'] = { t:'Quick Links', act:() => can('links') ? btn('Manage Links','qlManage',null,'sec') + btn('Add Quick Link','qlForm') : '', r(){ const rows = D.ql.filter(q => q.on);
+  return rows.length ? '<div class="qgrid">' + rows.map(qlCard).join('') + '</div>' : `<div class="card empty"><b>No Quick Links</b>${D.ql.length ? 'All links are disabled. Enable them under Manage Links.' : ''}</div>`; } };
 const copyText = (t, msg) => (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast(msg,'ok')).catch(() => toast('The browser blocked copying. Select the text and copy it with Ctrl+C.','er'));
 Object.assign(A, {
   qlCopy(u){ copyText(u, 'Link copied.'); },
-  qlStep([id,to]){ send('ql.step', { id, to }, {keep:1}); },
-  qlDel(id){ ask('Remove Quick Link', 'The link disappears for everyone.', 'Remove Quick Link', () => send('ql.step', { id, to:'remove' }), {cls:'dng'}); },
+  qlShare(id){ const q = D.ql.find(x => x.id===id); if(!q) return; const by = me().name.split(' ')[0] + (is('DH') ? '\nHR Team, IntelliBI' : '\nIntelliBI');
+    waBox('Share '+esc(q.title), waTo(), qlReg(q) ? regMsg('[Candidate Name]', '[Applied Position]', q.url, by)
+      : qlOnb(q) ? `Hello,\n\nWelcome to IntelliBI Innovations Technologies.\n\nPlease fill in the Employee Onboarding Form using the link below before you join:\n${q.url}\n\nRegards,\n${by}`
+      : `Hello,\n\nPlease fill in the ${q.title} using the link below:\n${q.url}\n\nRegards,\n${by}`, null); },
+  qlManage(){ const n = D.ql.length; ov('Manage Quick Links', n ? plain(['Link','Type','Status',''], D.ql.map((q,i) => [`<b>${esc(q.title)}</b><div class="xs"><a class="lk" style="overflow-wrap:anywhere" href="${esc(q.url)}" target="_blank" rel="noopener noreferrer">${esc(q.url)}</a></div>`, esc(q.kind), pill(q.on?'Active':'Disabled', q.on?'grn':'gry'),
+      `<div class="tb" style="margin:0">${btn('Edit','qlForm',q.id,'s sec')}${btn(q.on?'Disable':'Enable','qlStep',[q.id,'toggle'],'s sec')}${i ? btn('Move Up','qlStep',[q.id,'up'],'s sec') : ''}${i<n-1 ? btn('Move Down','qlStep',[q.id,'down'],'s sec') : ''}${btn('Remove','qlDel',q.id,'s sec')}</div>`])) : '<div class="empty"><b>No Quick Links</b></div>', btn('Add Quick Link','qlForm'), 'modal wide', 'The cards follow this order. A disabled link has no card.'); },
+  qlStep([id,to]){ send('ql.step', { id, to }, { then:() => A.qlManage() }); },
+  qlDel(id){ ask('Remove Quick Link', 'The link disappears for everyone.', 'Remove Quick Link', () => send('ql.step', { id, to:'remove' }, { then:() => A.qlManage() }), {cls:'dng'}); },
   qlForm(id){ const q = id ? D.ql.find(x => x.id===id) : {}; ov(id?'Edit Quick Link':'Add Quick Link', `<div class="fg">${inpt('title','Title',q.title,{req:1})}${field('f_kind','Type',sel('f_kind',['Google Form','Google Sheet','Document','Website'],q.kind))}${inpt('url','Link',q.url,{req:1,full:1,type:'url',a:'placeholder="https://"'})}</div>`, btn('Save Quick Link','qlSave',id||0)); },
-  qlSave(id){ send('ql.save', Object.assign(form(), id ? { id } : {})); }
+  qlSave(id){ send('ql.save', Object.assign(form(), id ? { id } : {}), id ? { then:() => A.qlManage() } : {}); }
 });
 
 /* ================= Configuration: templates, notification rules ================= */

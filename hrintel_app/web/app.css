@@ -292,3 +292,24 @@ svg.ch{width:100%;height:auto;display:block}svg.ch text{font:11px Inter,"Segoe U
 .sw{display:inline-block;width:14px;height:14px;border-radius:4px;border:1px solid var(--line);vertical-align:-2px;margin-right:4px;background:#fff}.sw.sh1{background:#eef4ff}.sw.sh3{background:#f4f0fc}.sw.wo{background:#dfe4ec}.sw.ho{background:#e0f4f8}
 .sch{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.sch .rc{min-width:0;min-height:52px;font-size:10.5px}.sch .rc b{font-size:11.5px;text-align:center}
 @media(max-width:600px){.sch{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+/* Quick Links cards: same look as the SalesIntel Quick Links dashboard */
+.qgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+@media(max-width:1180px){.qgrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:900px){.qgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.qgrid{grid-template-columns:1fr}}
+.qcard{--qc:var(--blue);--qcbg:var(--tint);position:relative;display:flex;flex-direction:column;align-items:stretch;gap:5px;min-height:170px;padding:20px 18px 14px;border:1px solid var(--line);border-radius:14px;overflow:hidden;
+  font:inherit;text-align:left;text-decoration:none;color:var(--ink);cursor:pointer;background:linear-gradient(180deg,var(--qcbg) 0,#fff 68%);box-shadow:0 1px 2px rgba(7,35,74,.05);transition:transform .15s,box-shadow .15s,border-color .15s}
+.qcard::before{content:"";position:absolute;left:0;top:0;right:0;height:4px;background:var(--qc)}
+.qcard:hover{transform:translateY(-3px);border-color:var(--qc);box-shadow:0 12px 26px rgba(7,35,74,.13)}
+.qcard:focus-visible{outline:2px solid var(--qc);outline-offset:2px}
+.qc-ic{width:48px;height:48px;border-radius:13px;display:flex;align-items:center;justify-content:center;margin-bottom:8px;background:#fff;color:var(--qc);box-shadow:0 1px 4px rgba(7,35,74,.12);transition:background .15s,color .15s}
+.qc-ic svg{width:24px;height:24px}
+.qcard:hover .qc-ic{background:var(--qc);color:#fff}
+.qc-t{font-size:15.5px;font-weight:700;color:var(--navy);line-height:1.25;overflow-wrap:anywhere}
+.qc-d{font-size:13px;color:var(--mut)}
+.qc-f{margin-top:auto;padding-top:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:12px}
+.qc-k{color:var(--mut);font-weight:600}
+.qc-go{color:var(--qc);font-weight:700}
+.qc-wa{flex:1 0 100%;display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:4px 10px;border-radius:999px;background:#128c4a;color:#fff;font-weight:700;font-size:12.5px;white-space:nowrap}
+.qcard:hover .qc-wa{background:#0d6f3a}.qc-wa svg{width:14px;height:14px}

@@ -68,6 +68,10 @@ V['ta-cand'] = { t:'Candidates', open:id => A.candOpen(id), act:() => can('hire'
   return strip + tbl('cand', cols, D.cands, { filters:['src'], preset:f, row:c=>({act:'candOpen',arg:c.id}), empty:'No Candidates Yet', emptySub:'Add the first candidate or share the registration form.' }); } };
 const ivCard = (i, who) => `<div class="it"><div><div class="tt"><a class="lk" data-act="ivOpen" data-arg="${J(i.id)}">${esc(who||i.round+' round')} · ${fmtD(i.on)}, ${esc(i.at)}</a></div><div class="ss">${esc(E(i.by_id).name)} · ${esc(i.mode)}${i.fb?' · '+esc(i.fb):''}</div></div><div class="rr">${i.rating?'<b>'+i.rating+' / 5</b>':''}${pill(i.status)}</div></div>`;
 const waUrl = (phone, text) => { const n = String(phone||'').replace(/\D/g,''); return 'https://wa.me/'+(n.length===10?'91'+n:n.length>10?n:'')+'?text='+encodeURIComponent(text); };
+const waTo = () => `<div class="fg">${inpt('waPhone','Contact Number (Optional)','',{hint:'Without a number WhatsApp asks you to choose the contact.'})}</div>`;
+const regMsg = (name, pos, url, by) => `Dear ${name},\n\nThank you for your interest in the ${pos} position at IntelliBI Innovations Technologies.\n\nPlease complete your candidate registration using the link below so that we can take your application forward:\n${url}\n\nRegards,\n${by}`;
+const waBox = (title, top, text, id) => ov(title, `${top}${field('waMsg','WhatsApp Message',`<textarea id="waMsg" style="min-height:210px">${esc(text)}</textarea>`,{hint:'You can edit the message. HRIntel only opens WhatsApp with this text; you press Send yourself.'})}`,
+  btn('Copy Message','waCopy',null,'sec') + btn('Open WhatsApp','waOpen',id,'wa'), 'modal', 'Preview first, then open WhatsApp');
 const onbForm = () => (D.ql.find(q => q.on && /onboarding form/i.test(q.title)) || {}).url || 'https://forms.gle/iCgkeh5BNdpS4fx87';
 const regForm = () => (D.ql.find(q => q.on && /registration/i.test(q.title)) || {}).url || '';
 Object.assign(A, {
@@ -90,9 +94,9 @@ Object.assign(A, {
   candMoveOk(id){ send('cand.move', Object.assign(form(), { id }), { then:() => A.candOpen(id) }); },
   candNote(id){ ov('Add To The Communication History', `<div class="fg">${field('f_kind','Type',sel('f_kind',['Phone Call','WhatsApp','Email','Note']))}${area('text','Note','',{req:1})}</div>`, btn('Save','candNoteOk',id), 'modal', esc(C(id).name)); },
   candNoteOk(id){ send('cand.note', Object.assign(form(), { id }), { then:() => A.candOpen(id) }); },
-  waShare(id){ const c = id ? C(id) : null, name = c ? c.name.split(' ')[0] : '[Candidate Name]', pos = c ? R_(c.req).desig : '[Applied Position]', url = regForm();
-    ov('Share Registration Form', `${c?`<div class="note">To: <b>${esc(c.name)}</b> · ${esc(c.phone||'')}</div>`:`<div class="fg">${inpt('waPhone','Contact Number (Optional)','',{hint:'Without a number WhatsApp asks you to choose the contact.'})}</div>`}${url ? '' : '<div class="note warn">No Candidate Registration Form is set under Quick Links.</div>'}${field('waMsg','WhatsApp Message',`<textarea id="waMsg" style="min-height:210px">${esc(`Dear ${name},\n\nThank you for your interest in the ${pos} position at IntelliBI Innovations Technologies.\n\nPlease complete your candidate registration using the link below so that we can take your application forward:\n${url}\n\nRegards,\n${me().name.split(' ')[0]}\nHR Team, IntelliBI`)}</textarea>`,{hint:'You can edit the message. HRIntel only opens WhatsApp with this text; you press Send yourself.'})}`,
-     btn('Copy Message','waCopy',null,'sec') + btn('Open WhatsApp','waOpen',id,'wa'), 'modal', 'Preview first, then open WhatsApp'); },
+  waShare(id){ const c = id ? C(id) : null, url = regForm();
+    waBox('Share Registration Form', (c ? `<div class="note">To: <b>${esc(c.name)}</b> · ${esc(c.phone||'')}</div>` : waTo()) + (url ? '' : '<div class="note warn">No Candidate Registration Form is set under Quick Links.</div>'),
+     regMsg(c ? c.name.split(' ')[0] : '[Candidate Name]', c ? R_(c.req).desig : '[Applied Position]', url, me().name.split(' ')[0]+'\nHR Team, IntelliBI'), id); },
   waCopy(){ copyText(val('waMsg'), 'Message copied.'); },
   waOpen(id){ const url = waUrl(id ? C(id).phone : val('f_waPhone'), val('waMsg')); window.open(url, '_blank', 'noopener'); if(id) send('cand.note', { id, kind:'WhatsApp', text:'Registration form prepared in WhatsApp', quiet:1 }, { then:() => A.candOpen(id) }); else closeOv(); },
   ivForm(id){ const c = C(id); let on = addD(TODAY,1); if(pd(on).getDay()===0) on = addD(on,1);
