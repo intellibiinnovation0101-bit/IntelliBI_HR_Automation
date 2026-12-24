@@ -60,6 +60,10 @@ class TableSpec:
     columns: List[str] = field(default_factory=list)
     exclude_columns: List[str] = field(default_factory=list)
     enabled: bool = True
+    # 24-Dec-2026: for a source whose own row id is regenerated when the vendor software re-processes a period
+    dedupe_superseded: bool = False     # a row replaced under the same key: the older copy moves to tab "Superseded"
+    reconcile: bool = False             # warn when Drive holds fewer rows than SQL Server
+    stale_after_days: float = 0         # warn when the newest watermark is older than this many days (0 = never)
 
     @staticmethod
     def from_dict(d: dict) -> "TableSpec":
@@ -79,7 +83,10 @@ class TableSpec:
                          overlap_days=float(d.get("overlap_days", 2) or 0),
                          columns=[str(c) for c in (d.get("columns") or [])],
                          exclude_columns=[str(c) for c in (d.get("exclude_columns") or [])],
-                         enabled=bool(d.get("enabled", True)))
+                         enabled=bool(d.get("enabled", True)),
+                         dedupe_superseded=bool(d.get("dedupe_superseded", False)),
+                         reconcile=bool(d.get("reconcile", False)),
+                         stale_after_days=float(d.get("stale_after_days", 0) or 0))
 
 
 def load_specs(path: str) -> List[TableSpec]:
@@ -171,9 +178,10 @@ class TableResult:
     unchanged: int = 0
     wm_from: str = ""
     wm_to: str = ""
-    status: str = "OK"
+    status: str = "OK"                 # OK | WARNING (loaded, but something needs a look) | FAILED
     error: str = ""
     urls: List[str] = field(default_factory=list)
+    removed: int = 0
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -188,6 +196,8 @@ class AttendanceLoader:
         self._targets: Dict[str, object] = {}
         self._index: Dict[str, Dict[str, Tuple[int, str]]] = {}
         self._nrows: Dict[str, int] = {}
+        self._superseded: Dict[str, int] = {}                   # target key -> rows replaced under the same key
+        self._sheet_keys: Dict[str, Dict[str, int]] = {}        # target key -> source table -> distinct keys in the sheet
 
     # ── which columns to read ───────────────────────────────────────────────
     def _cols(self, spec: TableSpec, table: str):
@@ -248,11 +258,19 @@ class AttendanceLoader:
         if grid:
             t.header = list(grid[0])
             data_cols = [c for c in t.header if c not in LINEAGE]
+            seen = self._sheet_keys.setdefault(k, {})
+            seen.clear()
+            self._superseded[k] = 0
             for i, r in enumerate(grid[1:], start=2):
                 rec = {h: (r[j] if j < len(r) else "") for j, h in enumerate(t.header)}
                 h = rec.get("_Row Hash") or row_hash([rec.get("_Source Table", "")] +
                                                      [rec.get(c, "") for c in data_cols])
-                idx[self._key_of(spec, rec, h)] = (i, h)
+                ky = self._key_of(spec, rec, h)
+                if ky in idx:
+                    self._superseded[k] += 1                      # the later row is the current one
+                else:
+                    seen[rec.get("_Source Table", "")] = seen.get(rec.get("_Source Table", ""), 0) + 1
+                idx[ky] = (i, h)
         else:
             t.header = []
         self._index[k] = idx
@@ -317,6 +335,8 @@ class AttendanceLoader:
                     self.sink.clear_and_write(t, data_cols + LINEAGE, [])
                     self._index[t.key] = {}
                     self._nrows[t.key] = 1
+                    self._sheet_keys[t.key] = {}
+                    self._superseded[t.key] = 0
                     cleared.add(t.key)
                 self._align(t, data_cols)
                 rec = {h: to_cell(v) for h, v in zip(header, raw)}
@@ -325,7 +345,13 @@ class AttendanceLoader:
                 buf.setdefault(part, []).append(cells)
                 # keep the row index current, so an incremental run in this same process upserts
                 self._nrows[t.key] = self._nrows.get(t.key, 1) + 1
-                self._index.setdefault(t.key, {})[self._key_of(spec, rec, h)] = (self._nrows[t.key], h)
+                ky = self._key_of(spec, rec, h)
+                if ky in self._index.setdefault(t.key, {}):
+                    self._superseded[t.key] = self._superseded.get(t.key, 0) + 1
+                else:
+                    sk = self._sheet_keys.setdefault(t.key, {})
+                    sk[tb] = sk.get(tb, 0) + 1
+                self._index[t.key][ky] = (self._nrows[t.key], h)
                 pending += 1
                 res.rows_read += 1
                 res.inserted += 1
@@ -397,6 +423,8 @@ class AttendanceLoader:
                 appends.setdefault(t.key, []).append(cells)
                 self._nrows[t.key] = self._nrows.get(t.key, 1) + 1
                 idx[k] = (self._nrows[t.key], h)
+                sk = self._sheet_keys.setdefault(t.key, {})
+                sk[tb] = sk.get(tb, 0) + 1
                 res.inserted += 1
             if raw[wi] is not None and _greater(raw[wi], wm_max):
                 wm_max = raw[wi]
@@ -405,6 +433,7 @@ class AttendanceLoader:
             self.sink.update_rows(by_key[tk], rws)
         for tk, rws in appends.items():
             self.sink.append(by_key[tk], rws)
+        self._finish_checks(spec, tb, res)
         if wm_max is not None:
             kind, text = wm_encode(wm_max)
             prev = st.get("watermark")
@@ -418,6 +447,76 @@ class AttendanceLoader:
                       f"updated {res.updated}, unchanged {res.unchanged} (since {res.wm_from or 'start'})")
         self._warn_size(spec)
         return res
+
+    # ── checks after an incremental load (24-Dec-2026) ──────────────────────
+    def _finish_checks(self, spec: TableSpec, tb: str, res: TableResult) -> None:
+        """Removes rows replaced under the same key, and compares the row count with SQL Server. Neither changes
+        what was loaded; a problem is reported as a WARNING, never hidden as OK."""
+        notes = []
+        tks = [k for k in self._targets if k.startswith(spec.target + "|")]
+        if spec.dedupe_superseded and not spec.partition_by_year:
+            for tk in tks:
+                if self._superseded.get(self._targets[tk].key):
+                    n = self._drop_superseded(spec, self._targets[tk])
+                    res.removed += n
+                    notes.append(f"{n} older copies of re-created rows moved to tab 'Superseded'")
+        if spec.reconcile and not spec.partition_by_year and tks and callable(getattr(self.src, "row_count", None)):
+            t = self._targets[tks[0]]
+            have = self._sheet_keys.get(t.key, {}).get(tb, 0)
+            want = int(self.src.row_count(tb))
+            if have < want:
+                res.status = "WARNING"
+                notes.append(f"Drive holds {have} rows but SQL Server has {want}: {want - have} missing")
+        if notes:
+            res.error = "; ".join(notes)
+            self.log.warning(f"[{spec.target}] {tb}: {res.error}")
+
+    def _drop_superseded(self, spec: TableSpec, t) -> int:
+        """Keeps the latest row of every key (the one the source holds now). The removed rows are first appended
+        to the tab 'Superseded' of the same spreadsheet, so nothing is lost; the sheet's version history has the rest."""
+        grid = self.sink.read_all(t)
+        if not grid:
+            return 0
+        header = list(grid[0])
+        recs = [{h: (r[j] if j < len(r) else "") for j, h in enumerate(header)} for r in grid[1:]]
+        keys = [self._key_of(spec, rec, rec.get("_Row Hash", "")) for rec in recs]
+        last = {k: i for i, k in enumerate(keys)}
+        keep, gone = [], []
+        for i, r in enumerate(grid[1:]):
+            row = [(r[j] if j < len(r) else "") for j in range(len(header))]
+            (keep if last[keys[i]] == i else gone).append(row)
+        if not gone:
+            return 0
+        arch = self.sink.open_target(self.folder, spec.target, tab="Superseded")
+        if not self.sink.read_all(arch):
+            self.sink.write_header(arch, header + ["_Removed At"])
+        stamp = self.now()
+        self.sink.append(arch, [g + [stamp] for g in gone])
+        self.sink.clear_and_write(t, header, keep)
+        self._index.pop(t.key, None)
+        self._superseded[t.key] = 0
+        self._nrows[t.key] = len(keep) + 1
+        self.log.info(f"[{spec.target}] {len(gone)} superseded row(s) moved to the 'Superseded' tab")
+        return len(gone)
+
+    def freshness(self, specs: List[TableSpec], results: List[TableResult], today) -> List[dict]:
+        """Targets whose newest watermark is older than `stale_after_days`. A source that stopped delivering is not an
+        error of the load, so without this it looks like 'OK, 0 new rows' forever."""
+        out = []
+        for s in specs:
+            if not s.stale_after_days or s.mode != "incremental":
+                continue
+            marks = []
+            for r in results:
+                st = self.state.source(r.source)
+                if r.target == s.target and r.status != "FAILED" and st.get("wm_type") == "datetime" and st.get("watermark"):
+                    marks.append(st["watermark"][:10])
+            if marks:
+                newest = max(marks)
+                age = (today - _dt.date.fromisoformat(newest)).days
+                if age > s.stale_after_days:
+                    out.append(dict(target=s.target, newest=newest, age_days=age, limit=s.stale_after_days))
+        return out
 
     def _warn_size(self, spec: TableSpec):
         for k, t in self._targets.items():

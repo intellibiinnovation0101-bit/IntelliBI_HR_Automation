@@ -45,6 +45,14 @@ sql_server:
 
 attendance:
   sources_file: attendance_sources.json # in config/
+  # E-mail about a failed or suspicious attendance load (24-Dec-2026): a table or the whole run failed, Drive holds fewer
+  # rows than SQL Server, a source stopped delivering, or an earlier run is stuck. One e-mail per problem, repeated after
+  # repeat_hours while it lasts, and one "recovered" message. Sent through the HR mailbox (credentials/hr_mail.json).
+  alerts:
+    enabled: true
+    mode: send                          # send | log (log = only written to logs/pyAttendanceSqlLoad.log)
+    to: []                              # empty = the HR mailbox writes to itself; real addresses belong in config.local.yaml
+    repeat_hours: 24
 
 # --- HRIntel web application (hrintel_app/) -----------------------------------
 hrintel:

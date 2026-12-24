@@ -35,7 +35,8 @@
       "partition_by_year": "LogDate",
       "exclude_columns": [
         "EmployeeImage"
-      ]
+      ],
+      "stale_after_days": 3
     },
     {
       "source": "dbo.AttendanceLogs",
@@ -43,9 +44,13 @@
       "mode": "incremental",
       "watermark_column": "AttendanceDate",
       "key_columns": [
-        "AttendanceLogId"
+        "EmployeeId",
+        "AttendanceDate"
       ],
-      "overlap_days": 35
+      "overlap_days": 35,
+      "dedupe_superseded": true,
+      "reconcile": true,
+      "stale_after_days": 2
     },
     {
       "source": "dbo.Employees",

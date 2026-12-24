@@ -233,7 +233,8 @@ class CsvSink:
 
     def open_target(self, folder: List[str], name: str, tab: str = "Data") -> Target:
         d = Path(self.ensure_folder(folder))
-        return Target("/".join(folder + [name]), name, str(d / f"{name}.csv"), tab)
+        # the local copy has no tabs: any tab other than the main one gets a file of its own
+        return Target("/".join(folder + [name]), name, str(d / (f"{name}.csv" if tab in ("Data", "RunLog") else f"{name} - {tab}.csv")), tab)
 
     def read_all(self, t: Target) -> List[List[str]]:
         if not os.path.exists(t.ref):

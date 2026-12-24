@@ -5,7 +5,7 @@ One script keeps HRIntel's Employee Master in step with the onboarding response 
 
 ## When it runs
 
-- After every scheduled attendance load on the Office PC (`Run Attendance Load.bat` with `--mode auto`), so 8 times a day.
+- After every scheduled attendance load on the Office PC (`Run Attendance Load.bat` with `--mode auto`), so 10 times a day.
 - By hand at any time:
 
 ```powershell
