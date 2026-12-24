@@ -29,9 +29,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 try:
-    from .sso_switcher import script as switcher_js
+    from .sso_switcher import cards_script as cards_js, script as switcher_js
 except ImportError:      # pragma: no cover
-    from sso_switcher import script as switcher_js
+    from sso_switcher import cards_script as cards_js, script as switcher_js
 
 COOKIE_ID = "ibi_sso"
 COOKIE_STATE = "ibi_sso_state"
@@ -127,6 +127,7 @@ class SSOClient:
         self.dead_sids: Set[str] = set()
         self.dead_emps: Dict[str, int] = {}          # employee ID -> identities issued at or before this time are void
         self._beat: Dict[str, float] = {}
+        self._day: Dict[str, Any] = {}        # sid -> (time read, answer): the header clock is read at most every 15 s per session
         self._rev_since, self._rev_at = 0, 0.0
         self._lock = threading.Lock()
 
@@ -199,6 +200,32 @@ class SSOClient:
         p = dict(p)
         p["apps"] = r.get("apps", p["apps"])  # the live list: access granted or revoked shows at the next beat
         return p
+
+    def claim(self, sid: str, kind: str) -> Dict[str, Any]:
+        """Ask for today's welcome / reminder card: the central service hands it to the first portal or tab that asks."""
+        r = self._post("/api/day/claim", {"app": self.cfg.app, "secret": self.cfg.secret, "sid": sid, "kind": kind})
+        self._day.pop(sid, None)
+        return r if isinstance(r, dict) else {"card": None}
+
+    def quiet(self, sid: str, on: bool) -> bool:
+        """The person's own switch for festival cards."""
+        r = self._post("/api/day/quiet", {"app": self.cfg.app, "secret": self.cfg.secret, "sid": sid, "on": bool(on)})
+        return bool(isinstance(r, dict) and r.get("ok"))
+
+    def day(self, sid: str) -> Dict[str, Any]:
+        """The working-day record for the header clock ({"enabled": False} when switched off or unreachable). Cached for
+        15 s per session, and an unreachable identity service just shows the last answer: the clock is never worth a delay."""
+        t = self.now()
+        hit = self._day.get(sid)
+        if hit and t - hit[0] < 15:
+            return hit[1]
+        r = self._post("/api/day", {"app": self.cfg.app, "secret": self.cfg.secret, "sid": sid})
+        if r is None:
+            return hit[1] if hit else {"enabled": False}
+        if len(self._day) > 500:
+            self._day = {k: v for k, v in self._day.items() if t - v[0] < 60}
+        self._day[sid] = (t, r)
+        return r
 
     @property
     def enforcing(self) -> bool:
@@ -277,6 +304,41 @@ class SSOClient:
             if not p:
                 return JSONResponse({"error": "not signed in"}, status_code=401)
             return JSONResponse({"apps": p["apps"], "active": self.cfg.app, "name": p["name"]}, headers={"Cache-Control": "no-store"})
+
+        @r.get("/sso/day")
+        def sso_day(request: Request):
+            p = self.identity(request)
+            body = self.day(p["sid"]) if p else {"enabled": False}
+            return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
+        @r.post("/sso/day/claim")
+        async def sso_day_claim(request: Request):
+            p = self.identity(request)
+            if not p or request.headers.get("x-ibi") != "1":      # a page on another site cannot send this header
+                return JSONResponse({"card": None}, status_code=403 if p else 401, headers={"Cache-Control": "no-store"})
+            try:
+                kind = str((await request.json()).get("kind", ""))
+            except Exception:
+                kind = ""
+            return JSONResponse(self.claim(p["sid"], kind), headers={"Cache-Control": "no-store"})
+
+        @r.post("/sso/day/quiet")
+        async def sso_day_quiet(request: Request):
+            p = self.identity(request)
+            if not p or request.headers.get("x-ibi") != "1":
+                return JSONResponse({"ok": False}, status_code=403 if p else 401, headers={"Cache-Control": "no-store"})
+            try:
+                on = bool((await request.json()).get("on"))
+            except Exception:
+                return JSONResponse({"ok": False}, status_code=400, headers={"Cache-Control": "no-store"})
+            ok = self.quiet(p["sid"], on)
+            return JSONResponse({"ok": ok}, status_code=200 if ok else 502, headers={"Cache-Control": "no-store"})
+
+        @r.get("/sso/cards.js")
+        def sso_cards_js(fx: int = 0):
+            if not self.cfg.enabled:
+                return Response("/* IntelliBI sign-in is off */", media_type="application/javascript", headers={"Cache-Control": "no-cache"})
+            return Response(cards_js(bool(fx)), media_type="application/javascript", headers={"Cache-Control": "no-cache"})
 
         @r.get("/sso/switcher.js")
         def sso_js():
