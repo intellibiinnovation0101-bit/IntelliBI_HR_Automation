@@ -90,12 +90,19 @@ function calView(id, ym){
 }
 const weekRecs = (id, d) => [0,1,2,3,4,5,6].map(i => attOf(id, addD(weekStart(d),i))).filter(Boolean);
 const weekHours = (id, d) => weekRecs(id, d).reduce((s,r) => s + r.credit, 0);
+const adjWeek = (id, d) => weekRecs(id, d).reduce((o, r) => (o.e += r.ern||0, o.u += r.adj||0, o), { e:0, u:0 });
+const adjOn = id => !!D.wadj && D.wadj[id] != null;
+// weekly hours adjustment tile on My Dashboard: only for people the setting applies to
+const adjTile = id => { if(!adjOn(id)) return []; const w = adjWeek(id, TODAY), b = w.e - w.u, lim = D.wadj[id];
+  return [{ l:'Weekly Adjustment', v:dur(b), s: `Earned ${dur(w.e)} · used ${dur(w.u)} this week` + (b ? `. You can arrive up to ${dur(lim ? Math.min(b, lim) : b)} late or leave that early today without penalty.` : ''), c:b ? 'grn' : 'gry', go:'ws-att' }]; };
 function weekTable(id, ym){
   if(!haveMonth(ym)) return loading;
-  const rows = [];
-  for(let w = weekStart(ym+'-01'); w.slice(0,7) <= ym && w <= TODAY; w = addD(w,7)){ const rs = weekRecs(id, w), m = weekHours(id, w), end = addD(w,6), req = reqWeek(id, w)*60;
-    if(rs.length) rows.push(`<tr><td class="nw">${fmtD(w).slice(0,-5)} – ${fmtD(end).slice(0,-5)}</td><td class="num">${dur(m)}</td><td class="num">${req/60} h</td><td>${m >= req ? pill('Completed','grn') : rs.length < 7 && end >= TODAY ? pill('Week In Progress','blu') : rs.length < 7 ? pill('Partial Week','gry') : pill('Short by '+dur(req-m),'red')}</td></tr>`); }
-  return rows.length ? `<div class="tw plain"><table><thead><tr><th>Week</th><th class="num">Hours Credited</th><th class="num">Required</th><th>Status</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<div class="empty">No attendance in this month.</div>';
+  const rows = [], weeks = [];
+  for(let w = weekStart(ym+'-01'); w.slice(0,7) <= ym && w <= TODAY; w = addD(w,7)) weeks.push(w);
+  const show = adjOn(id) || weeks.some(w => { const a = adjWeek(id, w); return a.e || a.u; });
+  for(const w of weeks){ const rs = weekRecs(id, w), m = weekHours(id, w), end = addD(w,6), req = reqWeek(id, w)*60, a = adjWeek(id, w), av = a.e - a.u, cur = end >= TODAY;
+    if(rs.length) rows.push(`<tr><td class="nw">${fmtD(w).slice(0,-5)} – ${fmtD(end).slice(0,-5)}</td><td class="num">${dur(m)}</td><td class="num">${req/60} h</td>${show ? `<td class="num">${a.e ? dur(a.e) : '—'}</td><td class="num">${a.u ? dur(a.u) : '—'}</td><td class="num">${cur ? (av ? dur(av) : '—') : av ? '<span class="mut">'+dur(av)+' lapsed</span>' : '—'}</td>` : ''}<td>${m >= req ? pill('Completed','grn') : rs.length < 7 && end >= TODAY ? pill('Week In Progress','blu') : rs.length < 7 ? pill('Partial Week','gry') : pill('Short by '+dur(req-m),'red')}</td></tr>`); }
+  return rows.length ? `<div class="tw plain"><table><thead><tr><th>Week</th><th class="num">Hours Credited</th><th class="num">Required</th>${show ? '<th class="num">Earned</th><th class="num">Adjusted</th><th class="num">Available</th>' : ''}<th>Status</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<div class="empty">No attendance in this month.</div>';
 }
 const treat = k => pill(k==='Waived' ? 'Waived' : k==='Fine' ? 'Fine' : 'Hourly Deduction');
 function shortTable(id, ym){
@@ -114,12 +121,16 @@ A.day = ([id,d]) => {
   if(r.ec) cons.push(`<b>Early Departure covered by a concession.</b> Punch-out ${tm(r.out)} is ${r.ec} minutes before the shift end ${tm(Sx.end)}, within the permitted duration. No fine, deduction or warning applies, and the punch is kept as recorded.`);
   if(r.early) viol.push(`<b>Early Departure.</b> Punch-out ${tm(r.out)} is before the shift end ${tm(Sx.end)}.`);
   if(a) viol.push(`<b>Working-Hours Shortfall.</b> ${esc(a.why)} ${a.amt?'Indicative amount: '+inr(a.amt)+'.':''} ${rl('R-PAY-001')}`);
+  const adjn = [];
+  if(r.ern) adjn.push(`<b>Additional hours earned: ${dur(r.ern)}.</b> Effective working hours ${dur(r.eff)} against ${RV('hoursPerDay')} hours required. They can be used on a later working day of the same week by arriving late or leaving early. Unused hours lapse at the end of the week.`);
+  if(r.adj) adjn.push(`<b>Adjusted: ${dur(r.adj)} used from the weekly balance.</b> ${r.lad ? 'Late arrival of '+r.lad+' minutes' : ''}${r.lad && r.ead ? ' and ' : ''}${r.ead ? 'early departure of '+r.ead+' minutes' : ''}${r.lad || r.ead ? ' is covered' : 'The shortfall is partly covered'}. The punches are kept as recorded and no fine, deduction or warning applies for the covered time.${r.short ? ' The remaining '+r.short+' minutes follow the standard rules.' : ''}`);
   if(r.st.startsWith('Missing')) viol.push(`<b>${r.st}.</b> Treated as a half day until a regularization request is approved.`);
   ov('Attendance Details', kv([['Employee', esc(e.name)+' · '+e.id],['Date', fmtD(d)+' ('+dow(d)+')'],['Assigned Shift', esc(Sx.name)],['Expected In-Time', tm(Sx.start)],['Actual In-Time', tm(r.in)],['Expected Out-Time', tm(Sx.end)],['Actual Out-Time', tm(r.out)],
-     ['Total Working Hours', r.work?dur(r.work):'—'],['Break Duration', Sx.brk?Sx.brk+' min':'Not deducted'],['Effective Working Hours', r.eff?dur(r.eff):'—'],['Late Arrival Duration', r.late?r.late+' min':r.lc?r.lc+' min (concession)':'—'],['Early Departure Duration', r.early?r.early+' min':r.ec?r.ec+' min (concession)':'—'],
+     ['Total Working Hours', r.work?dur(r.work):'—'],['Break Duration', Sx.brk?Sx.brk+' min':'Not deducted'],['Effective Working Hours', r.eff?dur(r.eff):'—'],['Late Arrival Duration', r.late?r.late+' min':r.lc?r.lc+' min (concession)':r.lad?r.lad+' min (weekly adjustment)':'—'],['Early Departure Duration', r.early?r.early+' min':r.ec?r.ec+' min (concession)':r.ead?r.ead+' min (weekly adjustment)':'—'],
      ['Attendance Status', pill(r.st)],['Regularization Status', reg?pill(reg.status):'—'],['Attendance Source', esc(r.src||'—')]]) +
     `<div class="sech">Raw Punches</div><div class="note">${r.orig ? 'Original device record: In '+tm(r.orig.in)+', Out '+tm(r.orig.out)+' ('+r.orig.st+'). Kept unchanged for audit. ' : ''}${r.raw.length ? r.raw.map(tm).join(' · ')+' from the biometric device. The device does not record punch direction, so the first punch of the day is the In-Time and the last is the Out-Time.' : r.st==='Awaiting Data' ? 'No punches have been read yet for this date. '+coverText()+'.' : 'No punches were received for this date.'}</div>` +
     (cons.length ? `<div class="sech">Attendance Concession</div>` + cons.map(v => `<div class="note">${v}</div>`).join('') : '') +
+    (adjn.length ? `<div class="sech">Weekly Hours Adjustment</div>` + adjn.map(v => `<div class="note">${v}</div>`).join('') : '') +
     (viol.length ? `<div class="sech">Violations And Applicable Rules</div>` + viol.map(v => `<div class="note warn">${v}</div>`).join('') : ''),
     id===D.me && !['Weekly Off','Holiday','On Leave'].includes(r.st) ? btn('Request Regularization','regForm',d) : '');
 };
@@ -135,11 +146,14 @@ V['att-daily'] = { t:'Daily Attendance', open:id => A.rostOpen(id), r(p){
   const day = tbl('attd', [ {k:'e',t:'Employee ID',nw:1}, {k:'name',t:'Employee Name',f:r=>EN(r.e),v:r=>E(r.e).name}, {k:'dept',t:'Department',v:r=>E(r.e).dept,f:r=>esc(E(r.e).dept)},
      {k:'st',t:'Attendance Status',f:r=>pill(r.st),v:r=>r.st}, {k:'in',t:'Actual In-Time',f:r=>tm(r.in),v:r=>r.in??-1}, {k:'out',t:'Actual Out-Time',f:r=>tm(r.out),v:r=>r.out??-1},
      {k:'eff',t:'Effective Working Hours',f:r=>r.eff?dur(r.eff):'—',v:r=>r.eff,num:1}, {k:'late',t:'Late By (Minutes)',f:r=>r.late||'—',v:r=>r.late,num:1}, {k:'early',t:'Early By (Minutes)',f:r=>r.early||'—',v:r=>r.early,num:1}, {k:'short',t:'Shortfall (Minutes)',f:r=>r.short||'—',v:r=>r.short,num:1},
+     {k:'ern',t:'Additional Hours Earned (Minutes)',f:r=>r.ern||'—',v:r=>r.ern||0,num:1}, {k:'adj',t:'Adjusted From Weekly Balance (Minutes)',f:r=>r.adj||'—',v:r=>r.adj||0,num:1},
      {k:'sh',t:'Shift',f:r=>esc(shiftAt(r.sh,d).name)}, {k:'ei',t:'Expected In-Time',f:r=>tm(shiftAt(r.sh,d).start)}, {k:'eo',t:'Expected Out-Time',f:r=>tm(shiftAt(r.sh,d).end)},
      {k:'reg',t:'Regularization Status',f:r=>reg(r)?pill(reg(r).status):'—',v:r=>(reg(r)||{}).status||''}, {k:'src',t:'Attendance Source'} ],
      recs, { filters:['dept','st'], preset:p.f, row:r=>({act:'day',arg:[r.e,r.d]}), empty:'No Attendance Records', emptySub:'No records match this date and view. Employees without a Biometric ID have no attendance.' });
   const ws = weekStart(d), wk = tbl('attw', [ {k:'name',t:'Employee Name',f:e=>EN(e.id),v:e=>e.name}, {k:'dept',t:'Department'} ].concat([0,1,2,3,4,5,6].map(i => ({ k:'d'+i, t:dow(addD(ws,i))+' '+pd(addD(ws,i)).getDate(), num:1, f:e=>{const r=attOf(e.id,addD(ws,i));return !r?'—':r.eff?dur(r.eff):`<span class="mut">${ST_CODE[r.st]||'—'}</span>`;}, v:e=>(attOf(e.id,addD(ws,i))||{}).eff||0 })))
-     .concat([ {k:'tot',t:'Week Total',num:1,f:e=>`<b>${dur(weekHours(e.id,d))}</b>`,v:e=>weekHours(e.id,d)}, {k:'req',t:'Required',num:1,f:e=>reqWeek(e.id,d)+' h',v:e=>reqWeek(e.id,d)} ]), scope().filter(e => weekRecs(e.id,d).length), { filters:['dept'], row:e=>({go:'att-cal',p:{id:e.id}}) });
+     .concat([ {k:'tot',t:'Week Total',num:1,f:e=>`<b>${dur(weekHours(e.id,d))}</b>`,v:e=>weekHours(e.id,d)}, {k:'req',t:'Required',num:1,f:e=>reqWeek(e.id,d)+' h',v:e=>reqWeek(e.id,d)},
+       {k:'ern',t:'Earned',num:1,f:e=>adjWeek(e.id,d).e ? dur(adjWeek(e.id,d).e) : '—',v:e=>adjWeek(e.id,d).e}, {k:'adj',t:'Adjusted',num:1,f:e=>adjWeek(e.id,d).u ? dur(adjWeek(e.id,d).u) : '—',v:e=>adjWeek(e.id,d).u},
+       {k:'avl',t:'Available',num:1,f:e=>adjOn(e.id) ? dur(adjWeek(e.id,d).e - adjWeek(e.id,d).u) : '—',v:e=>adjWeek(e.id,d).e - adjWeek(e.id,d).u} ]), scope().filter(e => weekRecs(e.id,d).length), { filters:['dept'], row:e=>({go:'att-cal',p:{id:e.id}}) });
   return tabs(tl, tab) + ctl + (tab==='day' ? day : `<p class="desc">Week of ${fmtD(ws)}. Approved leave and holidays are credited at ${RV('hoursPerDay')} hours.</p>` + wk);
 } };
 A.attDate = v => { if(v && v <= TODAY) go('att-daily', Object.assign({}, S.p, { d:v })); };
@@ -273,7 +287,7 @@ V['ws-home'] = { t:'My Dashboard', r(){
   return `<div class="card" style="margin-bottom:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap"><span class="av lg">${ini(e.name)}</span><div><div class="pname">Good ${hr<12?'morning':hr<17?'afternoon':'evening'}, ${esc(e.name.split(' ')[0])}</div><div class="sm mut">${esc(e.desig)} · ${esc(e.dept)} · ${e.id}</div></div>
      <div class="ha">${btn('Apply For Leave','leaveForm')}${btn('Request Regularization','regForm',TODAY,'sec')}${/Active|Probation/.test(e.status) && !D.res.some(r => r.e===e.id && /Pending|Approved/.test(r.status)) ? btn('Submit Resignation','resignForm',null,'sec') : ''}</div></div>` +
    kpis([ {l:'Hours This Week',v:dur(wk),s:'Of '+reqWeek(e.id,TODAY)+' hours required',c:wk>=reqWeek(e.id,TODAY)*60?'grn':'amb',go:'ws-att'}, {l:'Working-Hour Shortfalls',v:a.count,s:mLabel(m)+' · threshold: more than '+RV('esc'),c:a.escalate?'red':a.count?'amb':'grn',go:'ws-att'},
-     {l:'Available Leave Balance',v:b.avail,s:'Earned Leave days',c:'blu',go:'ws-leave'}, {l:'Open Requests',v:D.leaves.filter(mine).length+D.regs.filter(mine).length,c:'pur',go:'ws-req'}, {l:'My Pending Tasks',v:taskList().filter(t=>!t.done).length,c:'navy',go:'tasks'}, {l:'Next Holiday',v:nh?pd(nh).getDate()+' '+MON[pd(nh).getMonth()]:'—',s:nh?esc(D.hol[nh]):'',c:'teal',go:'lv-hol'} ], 'six') +
+     {l:'Available Leave Balance',v:b.avail,s:'Earned Leave days',c:'blu',go:'ws-leave'}, {l:'Open Requests',v:D.leaves.filter(mine).length+D.regs.filter(mine).length,c:'pur',go:'ws-req'}, {l:'My Pending Tasks',v:taskList().filter(t=>!t.done).length,c:'navy',go:'tasks'}, {l:'Next Holiday',v:nh?pd(nh).getDate()+' '+MON[pd(nh).getMonth()]:'—',s:nh?esc(D.hol[nh]):'',c:'teal',go:'lv-hol'} ].concat(adjTile(e.id)), 'six') +
    `<div class="g g21">${card('Working-Hour Notices <small>'+mLabel(m)+'</small>', shortTable(e.id, m), lnk('My Attendance','ws-att'))}
     <div class="stack">${card('Today <small>'+fmtD(TODAY)+'</small>', kv([['In-Time', tm(td.in)],['Out-Time', tm(td.out)],['Effective Hours', td.eff?dur(td.eff):'—'],['Status', pill(td.st||'—')]]) + `<div class="xs mut" style="margin-top:8px">${coverText()}.</div>`)}
     ${card('Company Policies', `<div class="it"><div><div class="tt">Attendance and Working Hours Policy</div></div><div class="rr">${D.ack ? pill('Acknowledged','grn') : btn('Read And Acknowledge','policy',null,'s')}</div></div>`)}

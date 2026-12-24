@@ -8,7 +8,7 @@ from sqlalchemy import and_, delete, func, insert, select, update
 
 from . import clock, compoff
 from .access import ROLES, Ctx, Forbidden, Refuse
-from .attendance import Shifts, coverage, holidays, process, put_setting, settled
+from .attendance import Shifts, coverage, holidays, process, put_setting, settled, weekly
 from .engine import assess, compute_day, week_start
 from .rules import RANK, Rules, text_of
 from .schema import (app_user, attendance_day, audit_log, emp_place, employee, employee_history, employee_salary,
@@ -657,13 +657,15 @@ def _simulate(x: Ctx, ym: str, R: Rules) -> dict:
     t = dict(late=0, waived=0, fineN=0, fine=0, hrs=0, amt=0, esc=0)
     S, H, cover = Shifts(x.c), holidays(x.c), coverage(x.c)
     for e, rows in month_rows(x.c, ym).items():
-        emp, days = x.people[e], []
+        emp, recs = x.people[e], []
         for q in rows:
             reg = dict(id=q["reg_id"], req_in=q["in_m"], req_out=q["out_m"]) if q["reg_id"] else None
             lv = dict(id=q["leave_id"], half=q["st"] != "On Leave") if q["leave_id"] else None
             p = [int(z) for z in q["raw"].split(",") if z]
-            days.append(dict(compute_day(q["d"], p, S.of(emp, q["d"]), R.values(q["d"], emp), H.get(q["d"], ""), lv, reg,
-                                         settled(cover, q["d"], S.of(emp, q["d"]))), d=q["d"]))
+            v, ok = R.values(q["d"], emp), settled(cover, q["d"], S.of(emp, q["d"]))
+            recs.append((q["d"], compute_day(q["d"], p, S.of(emp, q["d"]), v, H.get(q["d"], ""), lv, reg, ok), int(v["hoursPerDay"] * 60), ok))
+        # the same week steps as the live calculation (concessions, then the weekly hours adjustment)
+        days = [dict(r, d=d) for (d, _, _, _), r in zip(recs, weekly(S, emp, recs))]
         a = assess(days, ym, lambda z, emp=emp: R.values(z, emp), hourly_rate(x.c, emp, ym, R))
         t["late"] += sum(1 for q in days if q["late"] and q["d"].startswith(ym))
         t["fineN"] += sum(q["kind"] == "Fine" for q in a["rows"])
@@ -770,6 +772,26 @@ def _concessions(d: dict) -> dict:
     return out
 
 
+def _adjustment(d: dict) -> dict:
+    """Weekly hours adjustment of an allocation: On, Off or not set (a wider allocation or the default decides), and an optional
+    limit on the minutes one day may use."""
+    v = str(d.get("wadj") if d.get("wadj") is not None else "").strip().lower()
+    on = 1 if v in ("1", "on") else 0 if v in ("0", "off") else None
+    mx = None
+    if on and str(d.get("wadj_max") or "").strip():
+        try:
+            mx = int(str(d.get("wadj_max")).strip())
+        except ValueError:
+            mx = 0
+        if not 1 <= mx <= 1440:
+            raise Refuse("Maximum use per day must be a whole number of minutes from 1 to 1440, or empty for no limit.", "wadj_max")
+    return dict(wadj=on, wadj_max=mx)
+
+
+def adj_text(a: dict) -> str:
+    return "not set" if a.get("wadj") is None else "off" if not a["wadj"] else "on" + (f", at most {a['wadj_max']} min a day" if a.get("wadj_max") else "")
+
+
 def conc_text(a: dict) -> str:
     parts = [f"{name} {a[k + '_min']} min, {a[k + '_n']}/week" for k, name in CONC if a.get(k + "_min")]
     return "; ".join(parts) or "none"
@@ -800,7 +822,7 @@ def shift_allocate(x: Ctx, d: dict):
         if off not in [str(i) for i in range(7)]:
             raise Refuse("Select the weekly off day." if off_mode == "Fixed" else "Select the usual weekly off day.", "off_day")
     vals = dict(level=level, target=target, code=code, eff=eff, till=till, timing=timing, off_mode=off_mode, off_days=off, by_id=x.id, at=clock.stamp(),
-                **_concessions(d))
+                **_concessions(d), **_adjustment(d))
     if old and old["eff"] >= clock.today():
         x.c.execute(update(shift_alloc).where(shift_alloc.c.id == old["id"]).values(**vals))
     else:
@@ -812,9 +834,9 @@ def shift_allocate(x: Ctx, d: dict):
         x.c.execute(insert(shift_alloc).values(**vals))
     if old:
         audit(x, "Changed shift allocation", f"{old['level']} {x.name(old['target']) if old['level'] == 'Employee' else old['target'] or 'All employees'}",
-              f"{old['code']} from {old['eff']}{' to ' + old['till'] if old['till'] else ''} · {old['timing'] or 'Fixed'}, weekly off {(old['off_mode'] or 'Shift').lower()} · concessions {conc_text(old)}", f"{code} from {eff} · concessions {conc_text(vals)}")
+              f"{old['code']} from {old['eff']}{' to ' + old['till'] if old['till'] else ''} · {old['timing'] or 'Fixed'}, weekly off {(old['off_mode'] or 'Shift').lower()} · concessions {conc_text(old)} · weekly adjustment {adj_text(old)}", f"{code} from {eff} · concessions {conc_text(vals)} · weekly adjustment {adj_text(vals)}")
     sched = ("roster" if timing == "Flexible" or off_mode == "Flexible" else "fixed") + f", weekly off {off_mode.lower()}" + (f" {DAYN[int(off)]}" if off else "")
-    audit(x, "Allocated shift", f"{level} {x.name(target) if level == 'Employee' else target}", now=f"{code} from {eff}{' to ' + till if till else ''} · {sched} · concessions {conc_text(vals)}",
+    audit(x, "Allocated shift", f"{level} {x.name(target) if level == 'Employee' else target}", now=f"{code} from {eff}{' to ' + till if till else ''} · {sched} · concessions {conc_text(vals)} · weekly adjustment {adj_text(vals)}",
           emp=target if level == "Employee" else "")
     process(x.c, None, eff)
     msg = "Allocation changed." if old else "Shift allocated."
@@ -958,7 +980,8 @@ def month(x: Ctx, ym: str) -> dict:
         short[e] = assess(rows, ym, lambda d, emp=emp: R.values(d, emp), hourly_rate(x.c, emp, ym, R) if x.sees_pay(e) else None)
         for r in rows:
             o = {k: r[k] for k in ("d", "st", "work", "eff", "credit", "short", "late", "early", "src")}
-            o.update(lc=r.get("late_c") or 0, ec=r.get("early_c") or 0)
+            o.update(lc=r.get("late_c") or 0, ec=r.get("early_c") or 0, ern=r.get("earn") or 0, adj=r.get("adj") or 0,
+                     lad=r.get("late_a") or 0, ead=r.get("early_a") or 0)
             o.update({"e": e, "in": r["in_m"], "out": r["out_m"], "sh": r["shift"], "raw": [int(z) for z in r["raw"].split(",") if z]})
             if r["reg_id"]:
                 o["orig"] = {"in": r["orig_in"], "out": r["orig_out"], "st": r["orig_st"]}

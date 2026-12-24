@@ -127,6 +127,8 @@ def build(x: Ctx) -> dict:
         today=today, me=x.id, letters=x.letters, roles=sorted(x.roles), can=x.can, scope=sorted(x.scope), emp=_employees(x),
         cfg=dict(time12=bool(get_setting(c, "time12")), emailMode=x.cfg.get("email_mode", "log"), demo=bool(x.cfg.get("demo"))), rv=v,
         shifts=shifts, myShift={e: S.of(x.people[e], today).code for e in x.scope},
+        # weekly hours adjustment: the people it applies to today (the most minutes one day may use, 0 = no limit)
+        wadj={e: lim for e in x.scope if (lim := S.adjustment(x.people[e], today)) is not None},
         alloc=[dict(r, name=x.name(r["target"]) if r["level"] == "Employee" else r["target"])
                for r in c.execute(select(shift_alloc).order_by(shift_alloc.c.id)).mappings()] if wide else [],
         hol={h["d"]: h["name"] for k in cals if k["stage"] == 3 for h in k["rows"] if h["d"] and h["mand"] == "Mandatory"}, cals=cals,

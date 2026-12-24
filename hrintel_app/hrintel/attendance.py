@@ -6,7 +6,7 @@ from dataclasses import replace
 from sqlalchemy import delete, func, insert, select
 
 from . import clock
-from .engine import Shift, compute_day, concede, week_start
+from .engine import Shift, adjust_week, compute_day, concede, week_start
 from .rules import RANK, Rules, applies
 from .schema import (attendance_day, emp_place, employee, holiday, holiday_cal, leave_app, raw_punch, regularization,
                      roster_day, roster_week, setting, shift, shift_alloc, sync_run)
@@ -57,6 +57,8 @@ class Shifts:
         self.place: dict = {}
         for r in c.execute(select(emp_place).order_by(emp_place.c.eff, emp_place.c.id)).mappings():
             self.place.setdefault(r["emp_id"], []).append(dict(r))
+        self.conc = any(a.get(k) for a in self.alloc for k in ("late_min", "early_min"))
+        self.adjust = any(a.get("wadj") is not None for a in self.alloc)
         self.roster: dict = {}
         for e, d, code in c.execute(select(roster_day.c.emp_id, roster_day.c.d, roster_day.c.code).join(roster_week, roster_week.c.id == roster_day.c.rw)
                                     .where(roster_week.c.status.in_(("Active", "Superseded"))).order_by(roster_week.c.decided_at, roster_week.c.id)):
@@ -96,6 +98,16 @@ class Shifts:
         a = max(hits, key=lambda a: (RANK[a["level"]], a["eff"], a["id"])) if hits else None
         return (a[kind + "_min"], a[kind + "_n"]) if a else None
 
+    def adjustment(self, emp: dict, d: str):
+        """None when the weekly hours adjustment is off for that employee and date, else the most minutes one day may use
+        (0 = no limit). The most specific allocation in force that sets it wins, so an allocation that only sets a shift or a
+        concession does not override it, and an Off at a narrower level beats an On at a wider one. Nothing set = off."""
+        e = self.at(emp, d)
+        hits = [a for a in self.alloc if a["eff"] <= d and (not a["till"] or a["till"] >= d) and applies(a["level"], a["target"], e)
+                and a.get("wadj") is not None]
+        a = max(hits, key=lambda a: (RANK[a["level"]], a["eff"], a["id"])) if hits else None
+        return (a.get("wadj_max") or 0) if a and a["wadj"] else None
+
     def flexible(self, emp: dict, d: str):
         """(flexible timing, flexible weekly off) for someone whose schedule comes from the roster that day, else None."""
         a = self.allocation(emp, d)
@@ -114,6 +126,21 @@ class Shifts:
         return replace(base, off=() if f[1] else sh.off)
 
 
+def weekly(S: Shifts, e: dict, recs: list) -> list:
+    """The two week-based steps over one employee's computed days, in date order: the Late / Early concessions, then the
+    weekly hours adjustment on what they leave. `recs` = [(date, record, daily requirement in minutes, settled)]; returns the
+    finished records in the same order. Shared by the live calculation and the rule simulator."""
+    used: dict = {}
+    out, weeks = [], {}
+    for d, r, full, ok in recs:
+        r = concede(r, S.concession(e, d, "late"), S.concession(e, d, "early"), used, week_start(d)) if S.conc else dict(r, late_c=0, early_c=0)
+        out.append(r)
+        weeks.setdefault(week_start(d), []).append((r, full, S.adjustment(e, d) if S.adjust else None, ok))
+    for items in weeks.values():
+        adjust_week(items)
+    return out
+
+
 def process(c, emp_ids=None, start: str = "", end: str = "") -> int:
     """Rebuild day records. Returns how many were written."""
     first = c.execute(select(func.min(raw_punch.c.at))).scalar()
@@ -125,8 +152,7 @@ def process(c, emp_ids=None, start: str = "", end: str = "") -> int:
     if start > end or not emps:
         return 0
     R, S, H, cover = Rules(c), Shifts(c), holidays(c), coverage(c)
-    conc = any(a.get(k) for a in S.alloc for k in ("late_min", "early_min"))
-    if conc:                                       # a week is counted from its Monday, so it is rebuilt from there
+    if S.conc or S.adjust:                         # a week is counted from its Monday, so it is rebuilt from there
         start, end = max(week_start(start), begin), min(clock.add_days(week_start(end), 6), today)
     punches: dict = {}
     for u, at in c.execute(select(raw_punch.c.user_id, raw_punch.c.at).where(raw_punch.c.at >= start, raw_punch.c.at <= end + " 23:59:59")):
@@ -144,13 +170,15 @@ def process(c, emp_ids=None, start: str = "", end: str = "") -> int:
         c.execute(delete(attendance_day).where(attendance_day.c.emp_id == e["id"], attendance_day.c.d >= start, attendance_day.c.d <= end))
         if not e["bio"]:
             continue                               # not mapped to the device: listed for HR, never marked absent
-        used: dict = {}
+        recs, raws = [], []
         for d in clock.days(max(start, e["doj"] or start), min(end, e["lwd"] or end)):
             sh, k = S.of(e, d), (e["id"], d)
             p = punches.get((e["bio"], d), [])
-            r = compute_day(d, p, sh, R.values(d, S.at(e, d)), H.get(d, ""), leaves.get(k), regs.get(k), settled(cover, d, sh))
-            r = concede(r, S.concession(e, d, "late"), S.concession(e, d, "early"), used, week_start(d)) if conc else dict(r, late_c=0, early_c=0)
-            rows.append(dict(r, emp_id=e["id"], d=d, raw=",".join(map(str, sorted(p)))))
+            v, ok = R.values(d, S.at(e, d)), settled(cover, d, sh)
+            recs.append((d, compute_day(d, p, sh, v, H.get(d, ""), leaves.get(k), regs.get(k), ok), int(v["hoursPerDay"] * 60), ok))
+            raws.append(",".join(map(str, sorted(p))))
+        for (d, _, _, _), r, raw in zip(recs, weekly(S, e, recs), raws):
+            rows.append(dict(r, emp_id=e["id"], d=d, raw=raw))
     if rows:
         c.execute(insert(attendance_day), rows)
     from . import compoff                          # work on a holiday earns Compensatory Off: claims follow the records

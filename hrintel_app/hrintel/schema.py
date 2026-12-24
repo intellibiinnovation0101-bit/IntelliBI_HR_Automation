@@ -55,6 +55,9 @@ attendance_day = Table(
     _c("orig_st", String(30)), Column("work", Integer, default=0), Column("eff", Integer, default=0),
     Column("credit", Integer, default=0), Column("short", Integer, default=0), Column("late", Integer, default=0),
     Column("early", Integer, default=0), Column("late_c", Integer, default=0), Column("early_c", Integer, default=0),
+    # weekly hours adjustment (24-Dec-2026): hours earned above the day's requirement, balance used on this day, and the
+    # real late / early minutes a fully covered day no longer shows
+    Column("earn", Integer, default=0), Column("adj", Integer, default=0), Column("late_a", Integer, default=0), Column("early_a", Integer, default=0),
     _c("shift", String(20)), _c("src", String(60)), _c("reg_id", ID),
     _c("leave_id", ID), _c("raw", String(400)), Index("ix_day_d", "d"))
 shift = Table(
@@ -67,7 +70,9 @@ shift_alloc = Table(
     _c("code", String(20)), _c("eff", D), _c("by_id", ID), _c("at", TS), _c("till", D),
     _c("timing", String(10)), _c("off_mode", String(10)), _c("off_days", String(20)),
     # attendance concessions (24-Dec-2026): minutes allowed and times per week, per type; empty = no concession
-    Column("late_min", Integer), Column("late_n", Integer), Column("early_min", Integer), Column("early_n", Integer))
+    Column("late_min", Integer), Column("late_n", Integer), Column("early_min", Integer), Column("early_n", Integer),
+    # weekly hours adjustment (24-Dec-2026): 1 on, 0 off, empty = not set here; most minutes one day may use, empty = no limit
+    Column("wadj", Integer), Column("wadj_max", Integer))
 # A weekly roster: one version of the plan for some employees in one Monday-to-Sunday week. The newest approved
 # version of a day wins; older versions stay as the schedule history.
 roster_week = Table(

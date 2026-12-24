@@ -122,6 +122,41 @@ def concede(r: dict, late_cfg, early_cfg, used: Dict[tuple, int], ws: str) -> di
     return r
 
 
+ADJUSTABLE = ("Present", "Late", "Early Departure")
+
+
+def adjust_week(items: Sequence[tuple]) -> dict:
+    """Weekly hours adjustment (24-Dec-2026) for the days of ONE week of ONE employee, in date order.
+
+    Each item is (record, daily requirement in minutes, limit, settled): `limit` is None where the adjustment is off for
+    that day, else the most minutes the day may use (0 = no limit besides the balance). A normal working day with both
+    punches earns the effective time above the requirement; a LATER day of the same week uses the balance against its
+    remaining shortfall (after any concession). Nothing is carried to the next week and nothing earned later ever
+    reverses an earlier day. Whether a day is a Half Day is decided before this step, on worked time and the configured
+    half-day limit, and is left as it is: such a day neither earns nor uses. Punches, work and effective time never change.
+    A fully covered day shows Present with no late, early or shortfall; the real minutes stay in late_a / early_a. A
+    partly covered day keeps the standard rules for what is left. Returns the week's totals."""
+    bal = earned = used = 0
+    for r, full, limit, settled in items:
+        r["earn"] = r["adj"] = r["late_a"] = r["early_a"] = 0
+        if limit is None or not settled or r["st"] not in ADJUSTABLE or r["in_m"] is None or r["out_m"] is None:
+            continue
+        if r["eff"] > full:
+            r["earn"] = r["eff"] - full
+            bal += r["earn"]
+            earned += r["earn"]
+        elif r["short"] > 0 and bal > 0:
+            u = min(bal, r["short"], limit or bal)
+            r["adj"], r["short"] = u, r["short"] - u
+            bal -= u
+            used += u
+            if r["short"] == 0:
+                r["late_a"], r["early_a"] = r["late"], r["early"]
+                r["late"] = r["early"] = 0
+                r["st"] = "Present"
+    return dict(earned=earned, used=used, balance=bal)
+
+
 def assess(days: Sequence[dict], ym: str, v_for: Callable[[str], Dict[str, float]],
            hourly_rate: Optional[float] = None) -> dict:
     """Working-hour shortfalls of one employee in one month, treated as the approved proposal says.
