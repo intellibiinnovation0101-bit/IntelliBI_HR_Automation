@@ -11,12 +11,17 @@ from sqlalchemy import delete, func, insert, select, update
 
 from . import clock, documents, flow, hiring, letters, offboarding, onboarding, payroll, performance, roster, seed, service
 from .access import Ctx, Refuse
-from .schema import (check_item, check_template, criteria_set, doc_template, doc_version, incentive_rule, leave_app, notification_rule, quick_link, regularization, rule,
+from .schema import (leave_type, check_item, check_template, criteria_set, doc_template, doc_version, incentive_rule, leave_app, notification_rule, quick_link, regularization, rule,
                      rule_version, salary_structure)
 from .service import audit, one, txt
 
 DR, SAMPLE = "Draft", "Sample value. Awaiting your rule"
 # id, name, category, key, number, format, source (the same columns as seed.RULES, always as a draft)
+COMP = "Loaded with HRIntel from the approved proposal (24-Dec-2026)"
+COMP_RULES = [("R-LVE-005", "Compensatory Off Per Holiday Worked", "Leave", "compOffDays", 1.5, "{n} days for each designated holiday worked", COMP),
+              ("R-LVE-006", "Minimum Time Worked For Compensatory Off", "Leave", "compOffMin", 270, "{n} minutes of effective working time on the holiday", COMP),
+              ("R-LVE-007", "Compensatory Off Needs Approval", "Leave", "compOffApproval", 1, "{n} (1 = the Reporting Manager approves, 0 = credited automatically)", COMP),
+              ("R-LVE-008", "Compensatory Off Validity", "Leave", "compOffExpiry", 0, "{n} days after the credit (0 = no expiry)", COMP)]
 RULES = [("R-LVE-004", "Earned Leave Encashment At Exit", "Leave", "elEncash", 1, "{n} (1 = encashed at gross ÷ pay days, 0 = not encashed)", SAMPLE),
          ("R-PAY-008", "Professional Tax", "Payroll", "pt", 200, "₹{n} per month", "Existing salary sheet. Finance validation required"),
          ("R-PAY-009", "Professional Tax In February", "Payroll", "ptFeb", 300, "₹{n}", "Maharashtra slab. Finance validation required"),
@@ -37,7 +42,9 @@ EVENTS = [("Late Arrival", "Punch-in after the shift start plus grace", "Employe
           ("Repeated Violations", "Monthly shortfalls above the threshold", "Employee", "Once per month", True, True), ("Pending Approval", "A request waits longer than its deadline", "Approver", "Once per request", False, False),
           ("Probation Completion", "30 days before the probation ends", "Reporting Manager", "Once", False, True),
           ("Roster Approved", "A weekly roster with the employee is approved or changed", "Employee", "Per event", False, False),
-          ("Roster Missing", "On Friday: no roster yet for next week of a flexible-schedule employee", "Reporting Manager", "Once per week", False, False)]
+          ("Roster Missing", "On Friday: no roster yet for next week of a flexible-schedule employee", "Reporting Manager", "Once per week", False, False),
+          ("Compensatory Off Awaiting Approval", "An employee worked a designated holiday", "Reporting Manager", "Per event", False, False),
+          ("Compensatory Off Credited", "A Compensatory Off claim is approved and credited", "Employee", "Per event", False, False)]
 FORM = ("Candidate Registration Form", "https://forms.gle/HfSX7jPm1ARDZXXA8", "Google Form")
 ONB_FORM = ("Employee Onboarding Form", "https://forms.gle/iCgkeh5BNdpS4fx87", "Google Form")   # sent once the selection is confirmed
 LINK_KINDS = ("Google Form", "Google Sheet", "Document", "Website")
@@ -70,6 +77,12 @@ def seed_missing(c) -> None:
             c.execute(insert(rule).values(id=rid, name=name, cat=cat, key=key, fmt=fmt, src=src))
             c.execute(insert(rule_version).values(rule_id=rid, ver=0, scope="Organization", target="", num=num, text="", prio=10, eff="2026-10-01", till="", status=DR, at=at,
                                                   reason="Sample value until the rule is decided"))
+    for rid, name, cat, key, num, fmt, src in COMP_RULES:          # the Compensatory Off rules arrive approved (your proposal, 24-Dec-2026)
+        if rid not in have:
+            c.execute(insert(rule).values(id=rid, name=name, cat=cat, key=key, fmt=fmt, src=src))
+            c.execute(insert(rule_version).values(rule_id=rid, ver=1, scope="Organization", target="", num=num, text="", prio=10, eff="2026-10-01", till="", status="Active", at=at, reason=src))
+    c.execute(update(leave_type).where(leave_type.c.code == "CO", leave_type.c.status == DR, leave_type.c.basis == "Pending policy").values(
+        status="Active", basis="Earned by working on a designated holiday (1.5 days each, see Configuration > Rules)"))
     empty = lambda t: not c.execute(select(func.count()).select_from(t)).scalar()  # noqa: E731
     if empty(check_template):
         c.execute(insert(check_template), [dict(kind=k, sort=9000 if r == "last" else i * 10, name=n, owner=o, days=d, rule=r, active=True) for i, (k, n, o, d, r) in enumerate(onboarding.CHECKS)])

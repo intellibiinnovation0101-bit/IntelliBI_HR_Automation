@@ -6,14 +6,14 @@ import math
 
 from sqlalchemy import and_, delete, func, insert, select, update
 
-from . import clock
+from . import clock, compoff
 from .access import ROLES, Ctx, Forbidden, Refuse
 from .attendance import Shifts, coverage, holidays, process, put_setting, settled
 from .engine import assess, compute_day, week_start
 from .rules import RANK, Rules, text_of
 from .schema import (app_user, attendance_day, audit_log, emp_place, employee, employee_history, employee_salary,
                      employee_sensitive, holiday, holiday_cal, leave_app, leave_ledger, leave_type, policy_ack,
-                     regularization, rule, rule_version, shift, shift_alloc)
+                     comp_off, regularization, rule, rule_version, shift, shift_alloc)
 from .security import SETUP_HOURS, new_setup_code
 
 SENSITIVE = ("pan", "uan", "pf_no", "esic", "bank_name", "bank_account", "ifsc")
@@ -198,6 +198,11 @@ def leave_apply(x: Ctx, d: dict):
         free = bal["avail"] - bal["pending"]
         if n > free:
             raise Refuse(f"Only {max(free, 0):g} day(s) are available. Choose Leave Without Pay or change the dates.", "type")
+    if t["code"] == "CO":
+        bal = compoff.balances(x.c, [x.id])[x.id]
+        free = bal["avail"] - bal["pending"]
+        if n > free:
+            raise Refuse(f"Only {max(free, 0):g} day(s) of Compensatory Off are available. Compensatory Off is earned by working on a holiday.", "type")
     appr = x.first_approver(x.id)
     if not appr:
         raise Refuse("No approver is set for you. Ask HR to set your reporting manager.")
@@ -223,6 +228,8 @@ def leave_decide(x: Ctx, d: dict):
             if days > balances(x.c, [emp["id"]])[emp["id"]]["avail"]:
                 raise Refuse("The Earned Leave balance no longer covers this application.")
             ledger_add(x.c, emp["id"], a["d1"], "Debit", -days, f"Earned Leave · {a['id']}", f"LV:{a['id']}")
+        elif a["type"] == "CO" and days > compoff.balances(x.c, [emp["id"]])[emp["id"]]["avail"]:
+            raise Refuse("The Compensatory Off balance no longer covers this application.")
     if ok and cancel and a["type"] == "EL":
         ledger_add(x.c, emp["id"], a["d1"], "Debit", days, f"Leave cancelled · {a['id']}", f"LVX:{a['id']}")
     x.c.execute(update(leave_app).where(leave_app.c.id == a["id"]).values(
@@ -311,6 +318,21 @@ def reg_decide(x: Ctx, d: dict):
     audit(x, "Approved" if ok else "Rejected", f"Regularization {r['id']}", "Pending",
           "Attendance recalculated · original record preserved" if ok else note, r["emp_id"])
     return "Approved. Attendance recalculated and the original record preserved." if ok else "Request rejected."
+
+
+def co_decide(x: Ctx, d: dict):
+    """The Reporting Manager approves or rejects a Compensatory Off claim; an approval credits the days to the employee."""
+    r, ok = one(x.c, comp_off, d.get("id")), bool(d.get("ok"))
+    if not x.may_decide(r):
+        raise Forbidden("This request is not assigned to you.")
+    if r["status"] != "Pending":
+        raise Refuse(f"This claim is already {r['status'].lower()}.")
+    note = txt(d, "reason", "a reason", 0 if ok else 1, 500)
+    x.c.execute(update(comp_off).where(comp_off.c.id == r["id"]).values(
+        status="Credited" if ok else "Rejected", decided_by=x.id, decided_at=clock.stamp(), decision_note=note))
+    audit(x, "Approved" if ok else "Rejected", f"Compensatory Off {r['id']}", "Pending",
+          f"{r['days']:g} day(s) credited for {r['d']}" if ok else note, r["emp_id"])
+    return f"Approved. {r['days']:g} day(s) of Compensatory Off credited." if ok else "Claim rejected."
 
 
 # ── delegate and escalate a pending leave or regularization ─────────────────
@@ -726,6 +748,33 @@ def rule_withdraw(x: Ctx, d: dict):
     return "Change withdrawn. The current value stays in force."
 
 
+CONC = (("late", "Late Arrival"), ("early", "Early Departure"))
+
+
+def _concessions(d: dict) -> dict:
+    """The two optional attendance concessions of an allocation: ticked ones need permitted minutes (1 to 240) and a
+    weekly count (1 to 7); an unticked one is stored empty and the standard rules apply."""
+    out = {}
+    for k, name in CONC:
+        if not d.get(k + "_on"):
+            out[k + "_min"] = out[k + "_n"] = None
+            continue
+        for f, lo, hi, what in (("min", 1, 240, "Permitted Duration (Minutes)"), ("n", 1, 7, "Maximum Frequency (Times per Week)")):
+            try:
+                v = int(str(d.get(f"{k}_{f}", "")).strip())
+            except ValueError:
+                v = 0
+            if not lo <= v <= hi:
+                raise Refuse(f"{name}: {what} must be a whole number from {lo} to {hi}.", f"{k}_{f}")
+            out[f"{k}_{f}"] = v
+    return out
+
+
+def conc_text(a: dict) -> str:
+    parts = [f"{name} {a[k + '_min']} min, {a[k + '_n']}/week" for k, name in CONC if a.get(k + "_min")]
+    return "; ".join(parts) or "none"
+
+
 def shift_allocate(x: Ctx, d: dict):
     """A new allocation, or a change of one (`id`): one that has not started is changed in place; one that has started
     ends the day before the new effective date and the changed allocation follows it, so past days never change."""
@@ -750,7 +799,8 @@ def shift_allocate(x: Ctx, d: dict):
         off = str(d.get("off_day", ""))
         if off not in [str(i) for i in range(7)]:
             raise Refuse("Select the weekly off day." if off_mode == "Fixed" else "Select the usual weekly off day.", "off_day")
-    vals = dict(level=level, target=target, code=code, eff=eff, till=till, timing=timing, off_mode=off_mode, off_days=off, by_id=x.id, at=clock.stamp())
+    vals = dict(level=level, target=target, code=code, eff=eff, till=till, timing=timing, off_mode=off_mode, off_days=off, by_id=x.id, at=clock.stamp(),
+                **_concessions(d))
     if old and old["eff"] >= clock.today():
         x.c.execute(update(shift_alloc).where(shift_alloc.c.id == old["id"]).values(**vals))
     else:
@@ -762,9 +812,9 @@ def shift_allocate(x: Ctx, d: dict):
         x.c.execute(insert(shift_alloc).values(**vals))
     if old:
         audit(x, "Changed shift allocation", f"{old['level']} {x.name(old['target']) if old['level'] == 'Employee' else old['target'] or 'All employees'}",
-              f"{old['code']} from {old['eff']}{' to ' + old['till'] if old['till'] else ''} · {old['timing'] or 'Fixed'}, weekly off {(old['off_mode'] or 'Shift').lower()}", f"{code} from {eff}")
+              f"{old['code']} from {old['eff']}{' to ' + old['till'] if old['till'] else ''} · {old['timing'] or 'Fixed'}, weekly off {(old['off_mode'] or 'Shift').lower()} · concessions {conc_text(old)}", f"{code} from {eff} · concessions {conc_text(vals)}")
     sched = ("roster" if timing == "Flexible" or off_mode == "Flexible" else "fixed") + f", weekly off {off_mode.lower()}" + (f" {DAYN[int(off)]}" if off else "")
-    audit(x, "Allocated shift", f"{level} {x.name(target) if level == 'Employee' else target}", now=f"{code} from {eff}{' to ' + till if till else ''} · {sched}",
+    audit(x, "Allocated shift", f"{level} {x.name(target) if level == 'Employee' else target}", now=f"{code} from {eff}{' to ' + till if till else ''} · {sched} · concessions {conc_text(vals)}",
           emp=target if level == "Employee" else "")
     process(x.c, None, eff)
     msg = "Allocation changed." if old else "Shift allocated."
@@ -908,6 +958,7 @@ def month(x: Ctx, ym: str) -> dict:
         short[e] = assess(rows, ym, lambda d, emp=emp: R.values(d, emp), hourly_rate(x.c, emp, ym, R) if x.sees_pay(e) else None)
         for r in rows:
             o = {k: r[k] for k in ("d", "st", "work", "eff", "credit", "short", "late", "early", "src")}
+            o.update(lc=r.get("late_c") or 0, ec=r.get("early_c") or 0)
             o.update({"e": e, "in": r["in_m"], "out": r["out_m"], "sh": r["shift"], "raw": [int(z) for z in r["raw"].split(",") if z]})
             if r["reg_id"]:
                 o["orig"] = {"in": r["orig_in"], "out": r["orig_out"], "st": r["orig_st"]}
@@ -916,7 +967,7 @@ def month(x: Ctx, ym: str) -> dict:
 
 
 ACTIONS = {"leave.apply": leave_apply, "leave.decide": leave_decide, "leave.cancel": leave_cancel, "reg.create": reg_create,
-           "reg.decide": reg_decide, "task.delegate": task_delegate, "task.escalate": task_escalate, "emp.save": emp_save, "leave.opening": leave_opening,
+           "reg.decide": reg_decide, "co.decide": co_decide, "task.delegate": task_delegate, "task.escalate": task_escalate, "emp.save": emp_save, "leave.opening": leave_opening,
            "emp.salary": salary_set, "emp.sensitive": sensitive_save, "emp.reveal": reveal, "bio.map": bio_map,
            "hol.save": hol_save, "hol.remove": hol_remove, "hol.step": hol_step, "rule.propose": rule_propose,
            "rule.decide": rule_decide, "rule.simulate": rule_simulate, "shift.propose": shift_propose,

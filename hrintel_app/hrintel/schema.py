@@ -54,7 +54,8 @@ attendance_day = Table(
     Column("in_m", Integer), Column("out_m", Integer), Column("orig_in", Integer), Column("orig_out", Integer),
     _c("orig_st", String(30)), Column("work", Integer, default=0), Column("eff", Integer, default=0),
     Column("credit", Integer, default=0), Column("short", Integer, default=0), Column("late", Integer, default=0),
-    Column("early", Integer, default=0), _c("shift", String(20)), _c("src", String(60)), _c("reg_id", ID),
+    Column("early", Integer, default=0), Column("late_c", Integer, default=0), Column("early_c", Integer, default=0),
+    _c("shift", String(20)), _c("src", String(60)), _c("reg_id", ID),
     _c("leave_id", ID), _c("raw", String(400)), Index("ix_day_d", "d"))
 shift = Table(
     "shift", md, Column("id", Integer, primary_key=True), _c("code", String(20)), _c("name"),
@@ -64,7 +65,9 @@ shift = Table(
 shift_alloc = Table(
     "shift_alloc", md, Column("id", Integer, primary_key=True), _c("level", String(20)), _c("target"),
     _c("code", String(20)), _c("eff", D), _c("by_id", ID), _c("at", TS), _c("till", D),
-    _c("timing", String(10)), _c("off_mode", String(10)), _c("off_days", String(20)))
+    _c("timing", String(10)), _c("off_mode", String(10)), _c("off_days", String(20)),
+    # attendance concessions (24-Dec-2026): minutes allowed and times per week, per type; empty = no concession
+    Column("late_min", Integer), Column("late_n", Integer), Column("early_min", Integer), Column("early_n", Integer))
 # A weekly roster: one version of the plan for some employees in one Monday-to-Sunday week. The newest approved
 # version of a day wins; older versions stay as the schedule history.
 roster_week = Table(
@@ -81,6 +84,12 @@ regularization = Table(
     "regularization", md, _c("id", ID, primary_key=True), _c("emp_id", ID, index=True), _c("d", D), _c("kind", String(60)),
     Column("req_in", Integer), Column("req_out", Integer), _c("reason", String(500)), _c("status", String(30)),
     _c("on", D), _c("approver", ID), _c("decided_by", ID), _c("decided_at", TS), _c("decision_note", String(500)))
+# Compensatory Off earned by working on a holiday (24-Dec-2026): one claim per employee and holiday date
+comp_off = Table(
+    "comp_off", md, _c("id", ID, primary_key=True), _c("emp_id", ID, index=True), _c("d", D), _c("hname"), Column("days", Float, nullable=False),
+    _c("status", String(20)), _c("on", D), _c("approver", ID), _c("decided_by", ID), _c("decided_at", TS), _c("decision_note", String(500)),
+    Column("in_m", Integer), Column("out_m", Integer), Column("work", Integer), _c("flag", String(120)),
+    UniqueConstraint("emp_id", "d", name="uq_comp_off_emp_day"))
 
 rule = Table("rule", md, _c("id", ID, primary_key=True), _c("name"), _c("cat", String(40)), _c("key", String(40)),
              _c("fmt"), _c("src", String(300)))

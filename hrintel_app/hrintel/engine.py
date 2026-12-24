@@ -97,6 +97,31 @@ def week_start(d: str) -> str:
     return add_days(d, -weekday(d))
 
 
+def concede(r: dict, late_cfg, early_cfg, used: Dict[tuple, int], ws: str) -> dict:
+    """Attendance concessions (24-Dec-2026). `r` is one computed day; `late_cfg` / `early_cfg` are (minutes, times per
+    week) or None. `used` counts the concessions already used per (type, week) and is updated here, so the caller
+    passes the days of a week in date order. A late arrival or early departure that is within the permitted minutes,
+    while the weekly count is not used up, is covered: it is no longer late or early, the shortfall it caused is
+    excused, and the real minutes are kept in late_c / early_c. Punches, work and effective hours never change.
+    Anything outside the permitted minutes or the weekly count keeps the standard rules and uses no count."""
+    r["late_c"] = r["early_c"] = 0
+    if r["st"] in ("Weekly Off", "Holiday", "On Leave", "Absent", "Awaiting Data", "Half Day"):
+        return r
+    got = 0
+    for kind, cfg, key in (("late", late_cfg, "late_c"), ("early", early_cfg, "early_c")):
+        mins = r[kind]
+        if not cfg or not mins or mins > cfg[0] or used.get((kind, ws), 0) >= cfg[1]:
+            continue
+        used[(kind, ws)] = used.get((kind, ws), 0) + 1
+        r[key], r[kind] = mins, 0
+        got += mins
+    if got:
+        r["short"] = max(0, r["short"] - got)
+        if r["st"] in ("Late", "Early Departure"):
+            r["st"] = "Late" if r["late"] else "Early Departure" if r["early"] else "Present"
+    return r
+
+
 def assess(days: Sequence[dict], ym: str, v_for: Callable[[str], Dict[str, float]],
            hourly_rate: Optional[float] = None) -> dict:
     """Working-hour shortfalls of one employee in one month, treated as the approved proposal says.

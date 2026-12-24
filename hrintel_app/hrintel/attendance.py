@@ -6,7 +6,7 @@ from dataclasses import replace
 from sqlalchemy import delete, func, insert, select
 
 from . import clock
-from .engine import Shift, compute_day
+from .engine import Shift, compute_day, concede, week_start
 from .rules import RANK, Rules, applies
 from .schema import (attendance_day, emp_place, employee, holiday, holiday_cal, leave_app, raw_punch, regularization,
                      roster_day, roster_week, setting, shift, shift_alloc, sync_run)
@@ -87,6 +87,15 @@ class Shifts:
         sh = self.shift(a["code"] if a else "GEN", d)
         return replace(sh, off=_days(a["off_days"])) if a and a["off_mode"] in ("Fixed", "Flexible") and a["off_days"] != "" else sh
 
+    def concession(self, emp: dict, d: str, kind: str):
+        """(permitted minutes, times per week) of `kind` ('late' or 'early') from the most specific allocation in force
+        that sets it, else None. Each type is looked up on its own."""
+        e = self.at(emp, d)
+        hits = [a for a in self.alloc if a["eff"] <= d and (not a["till"] or a["till"] >= d) and applies(a["level"], a["target"], e)
+                and a.get(kind + "_min") and a.get(kind + "_n")]
+        a = max(hits, key=lambda a: (RANK[a["level"]], a["eff"], a["id"])) if hits else None
+        return (a[kind + "_min"], a[kind + "_n"]) if a else None
+
     def flexible(self, emp: dict, d: str):
         """(flexible timing, flexible weekly off) for someone whose schedule comes from the roster that day, else None."""
         a = self.allocation(emp, d)
@@ -116,6 +125,9 @@ def process(c, emp_ids=None, start: str = "", end: str = "") -> int:
     if start > end or not emps:
         return 0
     R, S, H, cover = Rules(c), Shifts(c), holidays(c), coverage(c)
+    conc = any(a.get(k) for a in S.alloc for k in ("late_min", "early_min"))
+    if conc:                                       # a week is counted from its Monday, so it is rebuilt from there
+        start, end = max(week_start(start), begin), min(clock.add_days(week_start(end), 6), today)
     punches: dict = {}
     for u, at in c.execute(select(raw_punch.c.user_id, raw_punch.c.at).where(raw_punch.c.at >= start, raw_punch.c.at <= end + " 23:59:59")):
         punches.setdefault((u, at[:10]), []).append(int(at[11:13]) * 60 + int(at[14:16]))
@@ -132,13 +144,17 @@ def process(c, emp_ids=None, start: str = "", end: str = "") -> int:
         c.execute(delete(attendance_day).where(attendance_day.c.emp_id == e["id"], attendance_day.c.d >= start, attendance_day.c.d <= end))
         if not e["bio"]:
             continue                               # not mapped to the device: listed for HR, never marked absent
+        used: dict = {}
         for d in clock.days(max(start, e["doj"] or start), min(end, e["lwd"] or end)):
             sh, k = S.of(e, d), (e["id"], d)
             p = punches.get((e["bio"], d), [])
             r = compute_day(d, p, sh, R.values(d, S.at(e, d)), H.get(d, ""), leaves.get(k), regs.get(k), settled(cover, d, sh))
+            r = concede(r, S.concession(e, d, "late"), S.concession(e, d, "early"), used, week_start(d)) if conc else dict(r, late_c=0, early_c=0)
             rows.append(dict(r, emp_id=e["id"], d=d, raw=",".join(map(str, sorted(p)))))
     if rows:
         c.execute(insert(attendance_day), rows)
+    from . import compoff                          # work on a holiday earns Compensatory Off: claims follow the records
+    compoff.scan(c, emp_ids, start, end)
     return len(rows)
 
 

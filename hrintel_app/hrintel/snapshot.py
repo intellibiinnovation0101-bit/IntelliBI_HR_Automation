@@ -3,12 +3,12 @@ from __future__ import annotations
 
 from sqlalchemy import func, select
 
-from . import clock, modules, onboarding
+from . import clock, compoff, modules, onboarding
 from .access import CAPS, ROLES, Ctx
 from .attendance import Shifts, coverage, get_setting, unmapped
 from .rules import Rules, text_of
 from .schema import (app_user, attendance_day, audit_log, employee_history, employee_salary, holiday, holiday_cal,
-                     leave_app, leave_type, notification, policy_ack, probation_review, raw_punch, regularization, rule, rule_version,
+                     comp_off, leave_app, leave_type, notification, policy_ack, probation_review, raw_punch, regularization, rule, rule_version,
                      shift, shift_alloc, sync_run)
 from .service import balances, month
 
@@ -61,9 +61,9 @@ def _rules(x: Ctx) -> list:
     return out
 
 
-def _tasks(x: Ctx, add, leaves, regs, rules, shifts, cals, ack, ends) -> None:
+def _tasks(x: Ctx, add, leaves, regs, rules, shifts, cals, ack, ends, cos=()) -> None:
     today = clock.today()
-    for rows, typ, go in ((leaves, "Leave Approval", "lv-apps"), (regs, "Attendance Regularization", "att-reg")):
+    for rows, typ, go in ((leaves, "Leave Approval", "lv-apps"), (regs, "Attendance Regularization", "att-reg"), (cos, "Compensatory Off Approval", "lv-apps")):
         for r in rows:
             live = r["status"] in OPEN
             if live and r["approver"] == x.id or not live and r["decided_by"] == x.id and r["decided_at"][:10] >= clock.add_days(today, -60):
@@ -100,6 +100,7 @@ def _tasks(x: Ctx, add, leaves, regs, rules, shifts, cals, ack, ends) -> None:
 def build(x: Ctx) -> dict:
     c, today, wide = x.c, clock.today(), bool(set(x.letters) & set("DHF"))
     leaves, regs, rules = _requests(x, leave_app), _requests(x, regularization), _rules(x)
+    cos = _requests(x, comp_off)                           # Compensatory Off claims: the same visibility as leave
     S, v = Shifts(c), Rules(c).values(today)
     shifts = [dict(id=s["id"], code=s["code"], name=s["name"], start=s["start_m"], end=s["end_m"], brk=s["brk"], off=s["off_days"], eff=s["eff"],
                    till=s["till"], status=s["status"], note=s["note"], mine=s["by_id"] == x.id)
@@ -120,7 +121,7 @@ def build(x: Ctx) -> dict:
 
     def add(i, kind, typ, title, on, due, go, p, done=False, move=False):
         tasks.append(dict(id=i, kind=kind, type=typ, title=title, on=on, due=due, go=go, p=p, done=done, move=move))
-    _tasks(x, add, leaves, regs, rules, shifts, cals, ack, ends)
+    _tasks(x, add, leaves, regs, rules, shifts, cals, ack, ends, cos)
     more = modules.snap(x, add)
     out = dict(
         today=today, me=x.id, letters=x.letters, roles=sorted(x.roles), can=x.can, scope=sorted(x.scope), emp=_employees(x),
@@ -130,7 +131,7 @@ def build(x: Ctx) -> dict:
                for r in c.execute(select(shift_alloc).order_by(shift_alloc.c.id)).mappings()] if wide else [],
         hol={h["d"]: h["name"] for k in cals if k["stage"] == 3 for h in k["rows"] if h["d"] and h["mand"] == "Mandatory"}, cals=cals,
         leaveTypes=[dict(r) for r in c.execute(select(leave_type).order_by(leave_type.c.sort)).mappings()], leaves=leaves, regs=regs,
-        bal=balances(c, x.scope),
+        bal=balances(c, x.scope), co=cos, coBal=compoff.balances(c, sorted(x.scope)),
         history=[dict(e=h["emp_id"], eff=h["eff"], kind=h["kind"], detail=h["detail"]) for h in hist if h["emp_id"] in x.scope],
         months=months or [today[:7]], data=[month(x, k) for k in (months or [today[:7]])[:MONTHS]], coverage=coverage(c),
         hasPunches=bool(c.execute(select(raw_punch.c.id).limit(1)).first()),

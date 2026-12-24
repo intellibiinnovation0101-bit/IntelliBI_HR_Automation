@@ -18,7 +18,7 @@ from sqlalchemy import insert, select, update
 from . import clock, flow, onboarding
 from .attendance import Shifts, coverage, get_setting, put_setting, settled
 from .rules import Rules
-from .schema import app_user, approval_step, employee, leave_app, notification, notification_rule, regularization
+from .schema import app_user, approval_step, comp_off, employee, leave_app, notification, notification_rule, regularization
 from .service import hm, hourly_rate, month_rows
 from .engine import assess
 
@@ -92,6 +92,16 @@ def scan(c, cfg: dict) -> int:
         if a:
             n += _queue(c, mode, f"pending:{rec}:{who}:{st}", "Pending Approval", a, to(a), f"{what[0].upper() + what[1:]} is waiting for your decision",
                         [f"The {what} {rec if '-' not in rec[3:] else ''} of {people.get(emp, {}).get('name', 'a colleague')} has been waiting since {nice(on)}. Open HRIntel > My Tasks."], False)
+    for r in c.execute(select(comp_off).where(comp_off.c.on >= clock.add_days(today, -14))).mappings():   # Compensatory Off (24-Dec-2026)
+        e, a = people.get(r["emp_id"]), people.get(r["approver"])
+        if r["status"] == "Pending" and a and e:
+            n += _queue(c, mode, f"co:{r['id']}:pending", "Compensatory Off Awaiting Approval", a, to(a), f"Compensatory Off claim of {e['name']} awaits your decision",
+                        [f"{e['name']} worked on {r['hname'] or 'a holiday'} ({nice(r['d'])}). Approving credits {r['days']:g} day(s) of Compensatory Off.",
+                         "Open HRIntel > My Tasks."], False)
+        elif r["status"] == "Credited" and e:
+            n += _queue(c, mode, f"co:{r['id']}:credited", "Compensatory Off Credited", e, to(e), f"{r['days']:g} day(s) of Compensatory Off credited",
+                        [f"For working on {r['hname'] or 'a holiday'} ({nice(r['d'])}), {r['days']:g} day(s) of Compensatory Off were added to your balance.",
+                         "You can use it from HRIntel > My Leaves > Apply For Leave."], False)
     if clock.weekday(today) >= 4:                    # Friday to Sunday: the coming week's roster is due
         from .roster import missing
         nxt = clock.add_days(today, 7 - clock.weekday(today))
