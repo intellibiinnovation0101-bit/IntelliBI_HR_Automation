@@ -87,7 +87,7 @@ JS = r"""
   }
   function stopTick(){if(CK.tick){clearInterval(CK.tick);CK.tick=null;}}
   function place(){
-    if(!CK.d||!CK.d.enabled){if(CK.el&&CK.el.parentNode)CK.el.parentNode.removeChild(CK.el);return;}
+    if(!CK.d||!CK.d.enabled||CK.d.clock===0){if(CK.el&&CK.el.parentNode)CK.el.parentNode.removeChild(CK.el);return;}
     var host=document.querySelector('.topbar .brand'); if(!host||!visible(host))return;
     if(!CK.el){
       css(CSSTEXT); var e=document.createElement('span'); e.className='ibi-clock'; e.setAttribute('role','timer'); e.setAttribute('aria-label','Working time left today');
