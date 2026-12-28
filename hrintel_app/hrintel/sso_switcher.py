@@ -5,13 +5,13 @@ It turns the application name in the header (".brand .bnm") into the names of th
 horizontal for up to four applications, a drop-down below 900 px or beyond four. One application: nothing changes."""
 
 CSS = r"""
-.ibi-sw{display:inline-flex;align-items:stretch;align-self:stretch;margin-left:-4px;font-family:inherit}
+.ibi-sw{display:inline-flex;align-items:stretch;align-self:stretch;margin-left:-4px;font-family:Inter,"Segoe UI",system-ui,Roboto,Arial,sans-serif}
 .ibi-sw a,.ibi-sw .ibi-on{display:flex;align-items:center;padding:3px 13px 0;border-bottom:3px solid transparent;text-decoration:none;font-size:16px;font-weight:600;line-height:1;white-space:nowrap}
 .ibi-sw a{color:#52627a}.ibi-sw a:hover,.ibi-sw a:focus-visible{color:#035fff;background:#f1f6ff;outline:none}
-.ibi-sw .ibi-on{font-size:17px;font-weight:700;border-bottom-color:#f45e1e;letter-spacing:-.2px}
+.ibi-sw .ibi-on{font-weight:700;border-bottom-color:#f45e1e}
 .ibi-sw .ibi-on i,.ibi-dd-btn i,.ibi-dd-menu .ibi-on i{font-style:normal;color:#035fff}.ibi-sw .ibi-on b,.ibi-dd-btn b,.ibi-dd-menu .ibi-on b{font-weight:inherit;color:#f45e1e}
 .ibi-dd{position:relative;display:inline-flex;align-items:center}
-.ibi-dd-btn{display:flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid #c5d0e0;border-radius:8px;background:#fff;font:inherit;font-size:17px;font-weight:700;cursor:pointer;color:#07234a}
+.ibi-dd-btn{display:flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid #c5d0e0;border-radius:8px;background:#fff;font:inherit;font-family:Inter,"Segoe UI",system-ui,Roboto,Arial,sans-serif;font-size:16px;font-weight:700;cursor:pointer;color:#07234a}
 .ibi-dd-btn:hover,.ibi-dd-btn[aria-expanded=true]{background:#eaf1ff}
 .ibi-dd-menu{position:absolute;top:calc(100% + 6px);left:0;min-width:240px;background:#fff;border:1px solid #dfe5ee;border-radius:10px;box-shadow:0 8px 24px rgba(7,35,74,.16);overflow:hidden;z-index:2000}
 .ibi-dd-menu[hidden]{display:none}
@@ -19,9 +19,10 @@ CSS = r"""
 .ibi-dd-menu a:hover,.ibi-dd-menu a:focus-visible{background:#f1f6ff;color:#035fff;outline:none}
 .ibi-dd-menu .ibi-on{background:#eaf1ff;font-weight:700}
 .ibi-dd-note{padding:9px 14px;font-size:12px;color:#52627a;border-top:1px solid #dfe5ee}
-.ibi-clock{display:inline-flex;align-items:center;gap:6px;margin-right:12px;padding-right:12px;border-right:1px solid #dfe5ee;align-self:center;font-family:inherit;font-size:13px;font-weight:600;color:#07234a;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:default}
-.ibi-clock svg{width:14px;height:14px;color:#035fff;flex:none}.ibi-ck-l{font-weight:500;color:#52627a}
-@media (max-width:899px){.ibi-ck-l{display:none}}@media (max-width:520px){.ibi-clock{margin-right:8px;padding-right:8px}}
+.ibi-clock{display:inline-flex;align-items:center;gap:6px;margin-left:14px;padding:7px 0 7px 14px;border-left:1px solid #dfe5ee;align-self:center;font-family:Inter,"Segoe UI",system-ui,Roboto,Arial,sans-serif;font-size:16px;line-height:1;font-weight:600;color:#07234a;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:default}
+.ibi-clock svg{width:16px;height:16px;color:#035fff;flex:none}.ibi-ck-l{font-weight:500;color:#52627a}
+@media (max-width:899px){.ibi-ck-l{display:none}}@media (max-width:520px){.ibi-clock{margin-left:8px;padding-left:8px}}
+@media (min-width:900px){.topbar .in{max-width:none!important;margin:0!important;padding-left:16px!important;padding-right:16px!important}}
 """
 
 JS = r"""
@@ -73,7 +74,7 @@ JS = r"""
       var h=document.querySelector('.topbar .brand .bnm'); if(h) build(d,h);
     }).catch(function(){busy=false;fails++;nextTry=Date.now()+Math.min(60000,3000*Math.pow(2,fails-1));});
   }
-  // ---- working-day clock: time left and the logoff time, added to the left of the existing brand lockup; nothing else in the header changes
+  // ---- working-day clock: time left and the logoff time, added after the application names at the left of the header (logo | applications | clock); nothing else in the header changes
   var CK={d:null,skew:0,el:null,tick:null,poll:null,busy:false,off:false,claiming:false,retry:0};
   function pad(n){return (n<10?'0':'')+n;}
   function hm(s){var d=new Date(s*1000);return pad(d.getHours())+':'+pad(d.getMinutes());}
@@ -92,8 +93,8 @@ JS = r"""
       e.innerHTML='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.6V8l2.3 1.5"/></svg><span></span><span class="ibi-ck-l"></span>';
       CK.el=e;
     }
-    CK.el.title='Signed in at '+hm(CK.d.start); CK.el.lastChild.textContent='\u00B7 logoff '+hm(CK.d.logoff);
-    if(CK.el.parentNode!==host)host.insertBefore(CK.el,host.firstChild);
+    CK.el.title=(CK.d.src==='punch'?'Punched in at ':'Signed in at ')+hm(CK.d.start); CK.el.lastChild.textContent='\u00B7 logoff '+hm(CK.d.logoff);
+    if(CK.el.parentNode!==host||CK.el!==host.lastElementChild)host.appendChild(CK.el);
     paint(); if(!CK.tick&&!document.hidden)CK.tick=setInterval(paint,1000);
   }
   // the welcome and the reminder: asked for only when due and only by a visible tab; the text comes from the central service, the card's code is fetched on first use
