@@ -22,6 +22,7 @@ CSS = r"""
 .ibi-clock{display:inline-flex;align-items:center;gap:6px;margin-left:14px;padding:7px 0 7px 14px;border-left:1px solid #dfe5ee;align-self:center;font-family:Inter,"Segoe UI",system-ui,Roboto,Arial,sans-serif;font-size:16px;line-height:1;font-weight:600;color:#07234a;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:default}
 .ibi-clock svg{width:16px;height:16px;color:#035fff;flex:none}.ibi-ck-l{font-weight:500;color:#52627a}
 @media (max-width:899px){.ibi-ck-l{display:none}}@media (max-width:520px){.ibi-clock{margin-left:8px;padding-left:8px}}
+.topbar .brand img{flex:none;height:28px;width:auto}
 @media (min-width:900px){.topbar .in{max-width:none!important;margin:0!important;padding-left:16px!important;padding-right:16px!important}}
 """
 
