@@ -38,20 +38,20 @@ Object.assign(A, {
       + `<button type="button" role="menuitem" data-act="myProfile">${ic('user')}<span>My Profile</span></button>`
       + (D.cfg.demo ? '' : `<button type="button" role="menuitem" data-act="pwForm">${ic('lock')}<span>Change Password</span></button>`);
     m.hidden = false; $('#who').setAttribute('aria-expanded','true'); setTimeout(() => document.addEventListener('click', whoOutside, true)); m.querySelector('button').focus(); },
-  myProfile(){ closeWho(); closeOv(); go('emp-profile', { id:D.me }); },
+  myProfile(){ closeWho(); closeOv(); if(inMenu('ws-profile')) go('ws-profile'); else go('emp-profile', { id:D.me }); },
   pwForm(){ closeWho(); ov('Change Password', `<div class="fg">${inp('old','Current Password','password','autocomplete="current-password"')}<div></div>${pwFields()}</div>`, btn('Change Password','pwSave')); },
   async pwSave(){ const v = {}; ['old','new','confirm'].forEach(k => { v[k] = $('#f_'+k).value; $('#f_'+k+'-e').textContent = ''; });
     try { const r = await api('change-password', v); closeOv(); toast(r.message, 'ok'); } catch(e){ const x = e.field && document.getElementById('f_'+e.field+'-e'); if(x) x.textContent = e.message; else toast(e.message, 'er'); } },
-  async signOut(){ let out = {}; try { out = await api('logout', {}) || {}; } finally { D = null; S.hist = []; S.route = ''; MASK = {}; location.hash = ''; }
+  async signOut(){ let out = {}; try { out = await api('logout', {}) || {}; } finally { D = null; S.hist = []; S.route = ''; S.i = 0; MASK = {}; try { sessionStorage.removeItem('hrintel.nav'); } catch(e){} location.hash = ''; }
     if(out.sso_logout){ location.href = out.sso_logout; return; }       // 23-Dec-2026: signed in through IntelliBI: one logout for every application
     signIn(); },
-  async viewAs(role){ try { await api('demo/as', { role }); load(await api('snap')); S.hist = []; MASK = {}; closeOv(); const ri = routeInfo(S.route); go(ri && is(ri.c[2]) ? S.route : firstRoute(), {}, {replace:true}); toast('Viewing as '+INFO.personas.find(p => p[0]===role)[1]); } catch(e){ toast(e.message, 'er'); } }
+  async viewAs(role){ try { await api('demo/as', { role }); load(await api('snap')); S.hist = []; MASK = {}; closeOv(); go(inMenu(S.route) ? S.route : firstRoute(), {}, {replace:true}); toast('Viewing as '+INFO.personas.find(p => p[0]===role)[1]); } catch(e){ toast(e.message, 'er'); } }
 });
 async function open(){
   load(await api('snap')); MASK = {};
   if(D.cfg.demo){ $('#tag').className = 'tag'; $('#tag').textContent = 'Sample Data'; const cur = { 'IBI-0001':'D','IBI-0002':'H','IBI-0004':'F','IBI-0006':'M','IBI-0008':'E','IBI-0018':'S' }[D.me];
     $('#vas').innerHTML = `<label class="vas" for="roleSel">Viewing As <select id="roleSel" data-ch="viewAs">${INFO.personas.map(p => opt(p[0], p[1], cur)).join('')}</select></label>`; }
-  const h = location.hash.slice(1); go(V[h] ? h : firstRoute(), {}, {replace:true});
+  navStart();
 }
 (async () => {
   try {
@@ -62,6 +62,9 @@ async function open(){
   } catch(e){ $('#main').innerHTML = `<div class="card empty"><b>HRIntel Could Not Start</b>${esc(e.message)}<br><br><button class="b" data-act="restart">Try Again</button></div>`; }
 })();
 A.restart = () => location.reload();
+// 29-Dec-2026: the IntelliBI logo at the top left opens Home (the first page of the person's own menu), as in every IntelliBI application
+A.home = () => { if(!D) return; closeWho(); closeOv(); go(firstRoute()); };
+document.addEventListener('keydown', ev => { if(ev.key==='Enter' && ev.target.matches && ev.target.matches('[data-act="home"]')){ ev.preventDefault(); A.home(); } });
 setInterval(async () => {                                  // new punches and requests appear without a reload, never under an open form
   if(!D || BUSY || document.hidden || $('#ov').classList.contains('on') || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
   try { const d = await api('snap'); if(D && !BUSY && !$('#ov').classList.contains('on')){ load(d); render(); } } catch(e){ /* the next action reports it */ }

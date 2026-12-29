@@ -101,7 +101,7 @@ def negative(c, emp: dict, d1: str, d2: str, R: Rules) -> list:
     """Months of the cycle with more shortfalls than the threshold."""
     out, m = [], d1[:7]
     while m <= min(d2, clock.today())[:7]:
-        rows = month_rows(c, m).get(emp["id"], [])
+        rows = month_rows(c, m, emp["id"]).get(emp["id"], [])
         if rows and assess(rows, m, lambda d: R.values(d, emp))["escalate"]:
             out.append(m)
         m = clock.add_months(m + "-01", 1)[:7]

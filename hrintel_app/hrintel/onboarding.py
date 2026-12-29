@@ -207,7 +207,7 @@ def sess_save(x: Ctx, d: dict):
     if case:
         auto(x, "ONB", who, "KT Scheduling" if kind == SESSIONS[-1] else "Induction Scheduling")
     audit(x, "Scheduled session", sid, now=f"{kind} · {(case or e)['name']}")
-    return f"{kind} scheduled for {documents.nice(on)}. {by['name']} sees it under My Tasks."
+    return f"{kind} scheduled for {documents.nice(on)}. {by['name']} sees it under Tasks."
 
 
 def sess_done(x: Ctx, d: dict):

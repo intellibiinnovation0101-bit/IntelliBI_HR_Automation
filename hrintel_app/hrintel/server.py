@@ -6,6 +6,8 @@ or not at all.
 """
 from __future__ import annotations
 
+import gzip
+import json
 import logging
 import sqlite3
 import threading
@@ -16,7 +18,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, insert, select, update
 
-from . import clock, demo, documents, employee_import, importer, modules, notify, seed, service, snapshot, tls
+from . import clock, demo, documents, employee_import, importer, memo, modules, notify, seed, service, snapshot, tls
 from . import sso_glue                      # 23-Dec-2026: IntelliBI sign-in (Phase 2; off unless config/sso.json enables it)
 from .access import Ctx, Forbidden, Refuse
 from .attendance import get_setting, process, put_setting
@@ -35,11 +37,28 @@ class SignIn(Exception):
 
 def release() -> str:
     """The version stamped by deploy/HRIntel_Deploy_Dell.bat ("dev" in a working copy that was never released)."""
-    import json
     try:
         return str(json.loads((Path(__file__).resolve().parents[2] / "deploy" / "release.json").read_text(encoding="utf-8"))["version"])
     except (OSError, ValueError, KeyError, TypeError):
         return "dev"
+
+
+def as_json(data) -> bytes:
+    """The same text FastAPI writes for a JSON answer (jsonable_encoder is what it runs first, for values that are not
+    plain JSON; plain values pass through it unchanged)."""
+    try:
+        return json.dumps(data, ensure_ascii=False, allow_nan=False, indent=None, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError):
+        from fastapi.encoders import jsonable_encoder
+        return json.dumps(jsonable_encoder(data), ensure_ascii=False, allow_nan=False, indent=None, separators=(",", ":")).encode("utf-8")
+
+
+def send_json(request: Request, raw: bytes, packed: bytes | None = None) -> Response:
+    """Compressed when the browser accepts it and the answer is worth compressing."""
+    if len(raw) >= 1400 and "gzip" in request.headers.get("accept-encoding", "").lower():
+        return Response(packed if packed is not None else gzip.compress(raw, 5), media_type="application/json",
+                        headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
+    return Response(raw, media_type="application/json")
 
 
 class App:
@@ -61,18 +80,25 @@ class App:
         self.cookie = "hrintel_demo" if self.demo else "hrintel"
         self.lock, self.logins, self.stop = threading.RLock(), Throttle(), threading.Event()
         self.sso = None                      # 23-Dec-2026: set by create() (hrintel/sso_glue.py)
+        # 29-Dec-2026 (speed): the last snapshot sent to each person, kept only while the database has not changed
+        self.version, self.snaps = memo.Version(self.engine), {}
+        # One calculation at a time. Python runs one thread at a time anyway; several requests calculating together only
+        # got in each other's way (three people at once: 2.5 to 10 seconds per click instead of half a second), so they
+        # take turns and each one runs at full speed. Short answers and kept snapshots do not wait.
+        self.turn = threading.RLock()
         with self.engine.begin() as c:
             seed.run(c)
             modules.seed_missing(c)
             if self.demo:
                 demo.build(c, self.keys, cfg)
 
-    def caller(self, c, request: Request) -> Ctx:
+    def caller(self, c, request: Request, checked: bool = False) -> Ctx:
+        """`checked`: the IntelliBI sign-in check of this request was already made (it is made, and counted, once)."""
         t = self.keys.read_token(request.cookies.get(self.cookie, ""))
         u = c.execute(select(app_user).where(app_user.c.emp_id == t[0])).mappings().first() if t else None
         if not u or not u["active"] or t[1] < u["valid_from"]:
             raise SignIn()
-        if self.sso is not None and self.sso.refusal(request, u["emp_id"]):   # 23-Dec-2026: IntelliBI sign-in (enforce mode)
+        if not checked and self.sso is not None and self.sso.refusal(request, u["emp_id"]):   # 23-Dec-2026: IntelliBI sign-in (enforce mode)
             raise SignIn()
         e = c.execute(select(employee).where(employee.c.id == u["emp_id"])).mappings().one()
         return Ctx(c, dict(e), u["roles"].split(","), self.keys, self.cfg)
@@ -82,6 +108,38 @@ class App:
         r.set_cookie(self.cookie, self.keys.token(emp_id), max_age=SESSION_HOURS * 3600, httponly=True, samesite="strict",
                      secure=request.url.scheme == "https")
         return r
+
+    # ── the snapshot, as the text that is sent (29-Dec-2026, speed) ────────────
+    def snap_text(self, request: Request, checked: bool = False) -> tuple:
+        """(JSON text, the same text compressed) of the caller's snapshot.
+
+        A kept answer is reused only while the database version, the day, the person, the roles and the settings are the
+        same as when it was built, and the version is read BEFORE anything else, so a kept answer is always the answer
+        a fresh calculation would give. A fresh calculation waits for its turn and then reads everything anew."""
+        for turn in (None, self.turn):
+            if turn is not None:
+                turn.acquire()
+            try:
+                version = self.version.now()
+                with self.engine.connect() as c:
+                    x = self.caller(c, request, checked)
+                    checked = True
+                    key = (version, clock.today(), tuple(sorted(x.roles)), repr(self.cfg))
+                    hit = self.snaps.get(x.id) if version is not None else None
+                    if hit and hit[0] == key:
+                        if memo.VERIFY and as_json(snapshot.build(x)) != hit[1]:
+                            raise AssertionError("HRIntel kept a snapshot that is out of date")
+                        return hit[1], hit[2]
+                    if turn is None:
+                        continue                 # not kept: wait for the turn, then look again and build
+                    raw = as_json(snapshot.build(x))
+                    packed = gzip.compress(raw, 5)
+                    if version is not None:
+                        self.snaps[x.id] = (key, raw, packed)
+                    return raw, packed
+            finally:
+                if turn is not None:
+                    turn.release()
 
     # ── background work ─────────────────────────────────────────────────────
     def daily(self) -> None:
@@ -151,6 +209,10 @@ def create(cfg: dict, root: Path, worker: bool = True, sso_config=None) -> FastA
 
     # 23-Dec-2026: IntelliBI sign-in (Phase 2). HRIntel keeps its own roles; IntelliBI says who the person is.
     h.sso = None if h.demo else sso_glue.load(Path(root), sso_config)
+    # 29-Dec-2026: one password per person. While the IntelliBI sign-in is on, HRIntel hands out no password of its own
+    # (service.user_save, snapshot); sso_keep = the emergency login(s) that keep their HRIntel password.
+    h.cfg["sso_mode"] = h.sso.cfg.mode if h.sso is not None and h.sso.cfg.enabled else "off"
+    h.cfg["sso_keep"] = list(h.sso.cfg.break_glass_ids) if h.sso is not None and h.sso.cfg.enabled else []
     if h.sso is not None:
         def _sso_issue(request, ident, resp) -> bool:
             from sqlalchemy.exc import IntegrityError
@@ -179,6 +241,9 @@ def create(cfg: dict, root: Path, worker: bool = True, sso_config=None) -> FastA
 
         app.include_router(h.sso.client.router(issue_local=_sso_issue, clear_local=lambda resp: resp.delete_cookie(h.cookie)))
 
+    from .intellibi_theme import assets_router as _theme_assets          # 29-Dec-2026: the appearance files every page loads
+    app.include_router(_theme_assets())
+
     def local(request: Request) -> bool:
         """On this computer, under its own name (a web page elsewhere cannot point a browser here)."""
         return bool(request.client) and request.client.host in LOCAL and (request.url.hostname or "") in LOCAL | {"testserver"}
@@ -192,7 +257,11 @@ def create(cfg: dict, root: Path, worker: bool = True, sso_config=None) -> FastA
                 return Response(status_code=308, headers={"Location": to})
         if request.method == "POST" and request.url.path != "/sso/backchannel-logout":   # 23-Dec-2026: signed by IntelliBI, no browser involved
             # browsers cannot add this header from another site, so a foreign page cannot trigger an action
-            if request.headers.get("x-hrintel") != "1":
+            # 29-Dec-2026: the shared IntelliBI header script (welcome and logoff cards, its own switches) posts to /sso/... with ITS
+            # header, X-IBI, never X-HRIntel. HRIntel asked for X-HRIntel there as well, so on HRIntel pages the card request was
+            # refused (403) and no welcome or logoff card was ever shown. A page on another site cannot send X-IBI either.
+            own = "x-ibi" if request.url.path.startswith("/sso/") else "x-hrintel"
+            if request.headers.get(own) != "1":
                 return JSONResponse({"error": "This request did not come from HRIntel."}, 403)
             if not request.headers.get("content-length", "").isdigit() or int(request.headers["content-length"]) > MAX_BODY:
                 return JSONResponse({"error": "The file is too large."}, 413)
@@ -307,6 +376,47 @@ def create(cfg: dict, root: Path, worker: bool = True, sso_config=None) -> FastA
         return {"mode": (h.sso.cfg.mode if h.sso.cfg.enabled else "off") if h.sso is not None else "off",
                 "stats": dict(h.sso.stats) if h.sso is not None else {}}
 
+    @app.get("/api/sso/people")
+    def sso_people(request: Request):
+        """29-Dec-2026: where each person stands with the IntelliBI sign-in, for the Users page (the Director only)."""
+        with h.engine.connect() as c:
+            x = h.caller(c, request)
+        x.need("users")
+        if "Director" not in x.roles:
+            raise Forbidden("Only the Director can see this.")
+        if h.sso is None or not h.sso.cfg.enabled:
+            return {"ok": False, "why": "off", "note": sso_glue.WHY["off"], "people": {}}
+        r = h.sso.people_status(request, x.id)
+        return {"ok": bool(r.get("ok")), "why": str(r.get("why") or ""), "note": sso_glue.why_text(r), "people": r.get("people", {}) if r.get("ok") else {}}
+
+    def _sso_link(request, res: dict) -> dict:
+        """29-Dec-2026: after "Create login" (or the Director's "Send IntelliBI setup link") is saved, ask the IntelliBI sign-in service
+        for the person's one-time link. A network call, so it runs outside the lock; if it cannot be had, the login stays saved and
+        the answer says why. The link is shown once to the Director and is stored nowhere in HRIntel."""
+        want = res.pop("sso")
+        res["ssoOn"] = True
+        if not want:
+            return res
+        with h.engine.connect() as c:
+            x = h.caller(c, request)
+        if "Director" not in x.roles:
+            res["ssoNote"] = sso_glue.WHY["not-director"]
+            return res
+        r = h.sso.setup_link(request, x.id, res["id"], reset=want == "reset")
+        if not r.get("ok"):
+            res["ssoNote"] = sso_glue.why_text(r)
+            return res
+        res["ssoEmail"], res["ssoNoApp"] = str(r.get("email") or ""), h.sso.cfg.app not in (r.get("apps") or [])
+        if not r.get("token"):
+            res["ssoState"] = "set"
+            res["ssoNote"] = f"{res['name']} already has an IntelliBI password, so no link was needed. Use Reset IntelliBI Password if it is forgotten."
+            return res
+        res["link"] = str(r.get("url") or f"{h.sso.cfg.identity_url.rstrip('/')}/setup?token={r['token']}")
+        res["linkUntil"] = int(r.get("until") or 0)
+        with h.lock, h.engine.begin() as c:
+            service.audit(h.caller(c, request), "Reset IntelliBI password" if want == "reset" else "Sent IntelliBI setup link", f"User {res.get('email', '')}", emp=res["id"])
+        return res
+
     def _store(c, u, d) -> None:
         f, m = password_problem(str(d.get("new") or ""), str(d.get("confirm") or ""), u["email"])
         if m:
@@ -325,6 +435,8 @@ def create(cfg: dict, root: Path, worker: bool = True, sso_config=None) -> FastA
             u = c.execute(select(app_user).where(app_user.c.setup_hash == code_hash(code), app_user.c.active.is_(True))).mappings().first() if code else None
             if not u or u["setup_exp"] < clock.now().timestamp():
                 raise Refuse("This link has expired or was already used. Ask a Super Admin for a new one.")
+            if h.cfg["sso_mode"] != "off" and u["emp_id"] not in h.cfg["sso_keep"]:     # 29-Dec-2026: one password per person
+                raise Refuse("Passwords are now set at the IntelliBI sign-in. Ask the Director for an IntelliBI setup link.")
             _store(c, u, d)
         return h.sign_in(request, {"ok": True}, u["emp_id"])
 
@@ -335,6 +447,8 @@ def create(cfg: dict, root: Path, worker: bool = True, sso_config=None) -> FastA
             if h.demo:
                 raise Refuse("There are no passwords in sample-data mode.")
             u, key = c.execute(select(app_user).where(app_user.c.emp_id == x.id)).mappings().one(), "p:" + x.id
+            if not u["hash"]:                       # 29-Dec-2026: signed in through IntelliBI, no password of HRIntel's own
+                raise Refuse("You sign in with IntelliBI, so your password is changed there: open the IntelliBI sign-in page and choose Account.", "old")
             if h.logins.wait(key):
                 raise Refuse("Too many failed attempts. Try again later.", "old")
             if not verify_password(str(d.get("old") or ""), u["hash"]):
@@ -352,14 +466,13 @@ def create(cfg: dict, root: Path, worker: bool = True, sso_config=None) -> FastA
     # ── reading ─────────────────────────────────────────────────────────────
     @app.get("/api/snap")
     def snap(request: Request):
-        with h.engine.connect() as c:
-            return snapshot.build(h.caller(c, request))
+        return send_json(request, *h.snap_text(request))
 
     @app.get("/api/att")
     def att(request: Request, month: str):
         service.date({"m": month + "-01"}, "m", "the month")
-        with h.engine.connect() as c:
-            return service.month(h.caller(c, request), month)
+        with h.turn, h.engine.connect() as c:
+            return send_json(request, as_json(service.month(h.caller(c, request), month)))
 
     @app.get("/api/ledger")
     def ledger(request: Request, id: str):  # noqa: A002
@@ -405,10 +518,10 @@ def create(cfg: dict, root: Path, worker: bool = True, sso_config=None) -> FastA
         return _send(name, mime, data, False)
 
     # ── actions ─────────────────────────────────────────────────────────────
-    def _answer(request, res) -> dict:
+    def _answer(request, res) -> Response:
         data = res if isinstance(res, dict) else {"message": res}
-        with h.engine.connect() as c:
-            return {"message": data.get("message", ""), "data": data, "snap": snapshot.build(h.caller(c, request))}
+        raw = h.snap_text(request)[0]            # after the action was saved
+        return send_json(request, b'{"message":' + as_json(data.get("message", "")) + b',"data":' + as_json(data) + b',"snap":' + raw + b"}")
 
     @app.post("/api/do/{action}")
     def do(action: str, request: Request, d: dict = Body(...)):
@@ -425,14 +538,16 @@ def create(cfg: dict, root: Path, worker: bool = True, sso_config=None) -> FastA
             return _answer(request, "No attendance source is set yet. See Integration Status." if r.get("off") else
                            f"Attendance is up to date. {r['inserted']} new punch(es).")
         if action == "emp.import":
-            with h.lock, h.engine.connect() as c, c.begin() as tr:
+            with h.turn, h.lock, h.engine.connect() as c, c.begin() as tr:
                 res = employee_import.run(h.caller(c, request), d, tr)
             return _answer(request, res)
         fn = modules.ACTIONS.get(action)
         if not fn:
             raise Forbidden("Unknown action.")
-        with h.lock, h.engine.begin() as c:
+        with h.turn, h.lock, h.engine.begin() as c:      # 29-Dec-2026 (speed): calculations take turns (App.turn); waiting for a network answer does not
             res = fn(h.caller(c, request), d)
+        if isinstance(res, dict) and "sso" in res:           # 29-Dec-2026: user.save / user.ssoLink while the IntelliBI sign-in is on
+            res = _sso_link(request, res)
         return _answer(request, res)
 
     app.mount("/", StaticFiles(directory=WEB, html=True, check_dir=False), name="web")

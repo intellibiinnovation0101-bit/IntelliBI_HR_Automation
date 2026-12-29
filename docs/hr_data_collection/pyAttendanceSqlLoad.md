@@ -111,8 +111,8 @@ days with new ids, which used to add every day a second time. The first run afte
 
 Double-click `Schedule Daily Attendance Load.bat` once. It registers the task **IntelliBI HR - Attendance Load**
 (`scripts/setup_schedule.ps1`): every day at 09:20, 10:20, 11:20, 12:20, 14:20, 16:20, 18:20, 19:20, 20:20 and 22:20, `Run Attendance Load.bat --mode auto` (pulls the latest code,
-then loads incrementally). Runs never overlap (a load still busy makes the next time skip), and a PC that was off catches up with one run when it is back on. Several loads a day add no duplicate rows (rows are updated by their key) and each run re-reads the last days, so later punches update the day. It runs while the
-user is signed in to Windows (a locked screen is fine). Other times: `setup_schedule.ps1 -At 09:20,22:00`. Running it again replaces the task (it shows the old one first).
+then loads incrementally). Runs never overlap (a load still busy makes the next time skip), and a PC that was off catches up with one run when it is back on. Several loads a day add no duplicate rows (rows are updated by their key) and each run re-reads the last days, so later punches update the day. It runs in the
+background like the Sales and Operations tasks ("run whether the user is logged on or not"): no cmd window opens and nobody needs to be signed in (the PC must be on). After updating, double-click `Schedule Daily Attendance Load.bat` once more to replace the old task. Other times: `setup_schedule.ps1 -At 09:20,22:00`. Running it again replaces the task (it shows the old one first).
 
 ## Tests
 

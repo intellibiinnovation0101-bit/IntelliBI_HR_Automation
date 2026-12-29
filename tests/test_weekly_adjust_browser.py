@@ -48,8 +48,8 @@ def _page(p, site, role, route):
     errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.goto(site)
-    pg.evaluate("r => fetch('/api/demo/as', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({role:r})})", role)
-    pg.goto(site + route)
+    pg.evaluate("r => fetch('/api/demo/as', {method:'POST', headers:{'Content-Type':'application/json','X-HRIntel':'1'}, body: JSON.stringify({role:r})})", role)
+    pg.goto(site + route); pg.reload()                    # the page opens as that role (29-Dec-2026: the Director has no My Workspace)
     return b, pg, errs
 
 
@@ -91,7 +91,7 @@ def test_employee_sees_tile_and_weekly_columns_when_it_applies(site):
         pg.wait_for_selector("text=Shift allocated", timeout=10000)
         pg.goto(site + "/#ws-home")
         pg.reload()
-        pg.evaluate("r => fetch('/api/demo/as', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({role:r})})", "E")
+        pg.evaluate("r => fetch('/api/demo/as', {method:'POST', headers:{'Content-Type':'application/json','X-HRIntel':'1'}, body: JSON.stringify({role:r})})", "E")
         pg.goto(site + "/#ws-home"); pg.reload()
         pg.wait_for_selector("text=Weekly Adjustment", timeout=15000)
         assert "earned" in pg.inner_text("body").lower() and "this week" in pg.inner_text("body")

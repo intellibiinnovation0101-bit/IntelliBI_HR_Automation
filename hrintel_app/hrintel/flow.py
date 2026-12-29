@@ -11,7 +11,7 @@ import json
 
 from sqlalchemy import and_, insert, select, update
 
-from . import clock
+from . import clock, memo
 from .access import Ctx, Forbidden, Refuse
 from .schema import approval_step, workflow
 from .service import audit, number, one, task_delegate, task_escalate, txt
@@ -40,7 +40,12 @@ HOOK: dict = {}
 
 
 def levels(c, kind: str) -> list:
-    r = c.execute(select(workflow.c.levels).where(workflow.c.kind == kind, workflow.c.status == "Active").order_by(workflow.c.ver.desc())).scalar()
+    def read() -> dict:                      # 29-Dec-2026 (speed): the active workflows once per request, not once per kind
+        out: dict = {}
+        for k, v in c.execute(select(workflow.c.kind, workflow.c.levels).where(workflow.c.status == "Active").order_by(workflow.c.ver.desc())):
+            out.setdefault(k, v)
+        return out
+    r = memo.get(c, "workflows", read).get(kind)
     return json.loads(r) if r else KINDS[kind][1]
 
 

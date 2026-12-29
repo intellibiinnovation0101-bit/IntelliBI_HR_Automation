@@ -194,7 +194,7 @@ def iv_save(x: Ctx, d: dict):
     x.c.execute(insert(interview).values(id=iid, cand=c["id"], round=d["round"], by_id=by["id"], mode=d["mode"], status="Scheduled", set_by=x.id, **v))
     raise_stage(x, c, "Interview Scheduled", f"{iid} · {d['round']}")
     audit(x, "Scheduled interview", iid, now=f"{c['name']} · {v['on']} {v['at']}")
-    return f"Interview {iid} scheduled. {by['name']} sees it under My Tasks."
+    return f"Interview {iid} scheduled. {by['name']} sees it under Tasks."
 
 
 def _iv(x: Ctx, d: dict) -> dict:

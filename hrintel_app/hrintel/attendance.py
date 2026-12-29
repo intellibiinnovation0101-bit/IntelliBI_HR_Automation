@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from sqlalchemy import delete, func, insert, select
 
-from . import clock
+from . import clock, memo
 from .engine import Shift, adjust_week, compute_day, concede, week_start
 from .rules import RANK, Rules, applies
 from .schema import (attendance_day, emp_place, employee, holiday, holiday_cal, leave_app, raw_punch, regularization,
@@ -52,17 +52,24 @@ class Shifts:
     flexible schedule that day), the employee's shift allocation with its weekly off, the weekly off of the shift."""
 
     def __init__(self, c):
-        self.shifts = [dict(r) for r in c.execute(select(shift).where(shift.c.status.in_(("Active", "Superseded", "Retired")))).mappings()]
-        self.alloc = [dict(r) for r in c.execute(select(shift_alloc)).mappings()]
-        self.place: dict = {}
-        for r in c.execute(select(emp_place).order_by(emp_place.c.eff, emp_place.c.id)).mappings():
-            self.place.setdefault(r["emp_id"], []).append(dict(r))
+        # 29-Dec-2026 (speed): the shift tables are read once per request and shared by every Shifts(c) of that request
+        self.shifts, self.alloc, self.place, self.roster = memo.get(c, "shifts", lambda: self._load(c))
         self.conc = any(a.get(k) for a in self.alloc for k in ("late_min", "early_min"))
         self.adjust = any(a.get("wadj") is not None for a in self.alloc)
-        self.roster: dict = {}
+        self._found: dict = {}
+
+    @staticmethod
+    def _load(c) -> tuple:
+        shifts = [dict(r) for r in c.execute(select(shift).where(shift.c.status.in_(("Active", "Superseded", "Retired")))).mappings()]
+        alloc = [dict(r) for r in c.execute(select(shift_alloc)).mappings()]
+        place: dict = {}
+        for r in c.execute(select(emp_place).order_by(emp_place.c.eff, emp_place.c.id)).mappings():
+            place.setdefault(r["emp_id"], []).append(dict(r))
+        roster: dict = {}
         for e, d, code in c.execute(select(roster_day.c.emp_id, roster_day.c.d, roster_day.c.code).join(roster_week, roster_week.c.id == roster_day.c.rw)
                                     .where(roster_week.c.status.in_(("Active", "Superseded"))).order_by(roster_week.c.decided_at, roster_week.c.id)):
-            self.roster[(e, d)] = code
+            roster[(e, d)] = code
+        return shifts, alloc, place, roster
 
     def at(self, emp: dict, d: str) -> dict:
         """The employee as placed on that date: department, designation and branch of that day."""
@@ -73,9 +80,13 @@ class Shifts:
         return dict(emp, dept=r["dept"], desig=r["desig"], branch=r["branch"])
 
     def allocation(self, emp: dict, d: str):
-        e = self.at(emp, d)
-        hits = [a for a in self.alloc if a["eff"] <= d and (not a["till"] or a["till"] >= d) and applies(a["level"], a["target"], e)]
-        return max(hits, key=lambda a: (RANK[a["level"]], a["eff"], a["id"])) if hits else None
+        # 29-Dec-2026 (speed): asked several times for the same person and date while one screen is built
+        k = (emp.get("id"), emp.get("branch"), emp.get("dept"), emp.get("desig"), d)
+        if k not in self._found:
+            e = self.at(emp, d)
+            hits = [a for a in self.alloc if a["eff"] <= d and (not a["till"] or a["till"] >= d) and applies(a["level"], a["target"], e)]
+            self._found[k] = max(hits, key=lambda a: (RANK[a["level"]], a["eff"], a["id"])) if hits else None
+        return self._found[k]
 
     def shift(self, code: str, d: str) -> Shift:
         vs = [s for s in self.shifts if s["code"] == code] or [s for s in self.shifts if s["code"] == "GEN"] or self.shifts

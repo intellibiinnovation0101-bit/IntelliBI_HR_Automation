@@ -6,7 +6,7 @@ import math
 
 from sqlalchemy import and_, delete, func, insert, select, update
 
-from . import clock, compoff
+from . import clock, compoff, memo
 from .brand import brand_name
 from .access import ROLES, Ctx, Forbidden, Refuse
 from .attendance import Shifts, coverage, holidays, process, put_setting, settled, weekly
@@ -921,7 +921,10 @@ def user_save(x: Ctx, d: dict):
         if not [h for h in x.holders("Super Admin") if h != e["id"]]:
             raise Refuse("At least one active Super Admin must remain.", "roles")
     vals, code = dict(email=email, roles=",".join(roles), active=active), ""
-    if active and (not old or d.get("reset")):
+    # 29-Dec-2026: one password per person. While the IntelliBI sign-in is on, HRIntel hands out no password of its own: the
+    # person's one password is the IntelliBI one, and the server asks the sign-in service for that link after this is saved.
+    sso, want = x.cfg.get("sso_mode", "off") != "off", bool(active and (not old or d.get("reset")))
+    if want and not sso:
         code, h = new_setup_code()
         vals.update(setup_hash=h, setup_exp=int(clock.now().timestamp()) + SETUP_HOURS * 3600)
     if old:
@@ -931,7 +934,50 @@ def user_save(x: Ctx, d: dict):
     was = (old["roles"] or "Employee") + ("" if old["active"] else " · disabled") if old else "—"
     now = (vals["roles"] or "Employee") + ("" if active else " · disabled") + (" · password link issued" if code else "")
     audit(x, "Changed login" if old else "Created login", f"User {email}", was, now, e["id"])
-    return dict(message="Login saved.", code=code, name=e["name"])
+    out = dict(message="Login saved.", code=code, name=e["name"], id=e["id"], email=email)
+    if sso:
+        out["sso"] = ("reset" if old and d.get("reset") else "new") if want else ""
+    return out
+
+
+def user_sso_link(x: Ctx, d: dict):
+    """29-Dec-2026: the Director sends a person their IntelliBI setup link, or resets their IntelliBI password, from the Users page.
+    Only the check happens here; the server then asks the IntelliBI sign-in service (server._sso_link). A person without an HRIntel
+    login may get the link too: HRIntel creates that login, with the Employee role, at the first sign-in."""
+    x.need("users")
+    if "Director" not in x.roles:
+        raise Forbidden("Only the Director can send IntelliBI setup links.")
+    if x.cfg.get("sso_mode", "off") == "off":
+        raise Refuse("The IntelliBI sign-in is not switched on for HRIntel.")
+    e = x.people.get(str(d.get("id")))
+    if not e:
+        raise Refuse("Select the employee.", "id")
+    u = x.c.execute(select(app_user).where(app_user.c.emp_id == e["id"])).mappings().first()
+    if u and not u["active"]:
+        raise Refuse("This login is disabled. Make it active first.")
+    if e["status"] == "Relieved":
+        raise Refuse("A relieved employee cannot sign in.")
+    return dict(message="", name=e["name"], id=e["id"], email=u["email"] if u else e["email"], sso="reset" if d.get("reset") else "new")
+
+
+def user_clear_passwords(x: Ctx, d: dict):
+    """29-Dec-2026 (the Director's decision): everyone signs in with IntelliBI, so HRIntel's own passwords and waiting HRIntel
+    password links are removed. The emergency login keeps its password (config/sso.json "break_glass_ids", the Director), and so
+    does the person doing this. The people concerned are signed out of HRIntel once and come back through the IntelliBI sign-in."""
+    import time
+    x.need("users")
+    if "Director" not in x.roles:
+        raise Forbidden("Only the Director can remove HRIntel passwords.")
+    if x.cfg.get("sso_mode", "off") == "off":
+        raise Refuse("The IntelliBI sign-in is not switched on for HRIntel, so HRIntel's own passwords are still needed.")
+    keep = set(x.cfg.get("sso_keep") or []) | {x.id}
+    rows = [dict(u) for u in x.c.execute(select(app_user).order_by(app_user.c.emp_id)).mappings() if (u["hash"] or u["setup_hash"]) and u["emp_id"] not in keep]
+    for u in rows:                                    # valid_from + 1: a session made with the old password up to this very second ends too
+        x.c.execute(update(app_user).where(app_user.c.emp_id == u["emp_id"]).values(hash="", setup_hash="", setup_exp=0, valid_from=int(time.time()) + 1))
+        audit(x, "Removed HRIntel password", f"User {u['email']}", "Password set" if u["hash"] else "Password link issued", "IntelliBI sign-in only", u["emp_id"])
+    if not rows:
+        return "No HRIntel passwords are left to remove."
+    return f"HRIntel passwords removed for {len(rows)} login(s). They sign in with IntelliBI from now on."
 
 
 def acknowledge(x: Ctx, d: dict):
@@ -955,18 +1001,31 @@ def export_log(x: Ctx, d: dict):
 
 
 # ── attendance of a month, as one person may see it ─────────────────────────
-def month_rows(c, ym: str) -> dict:
-    """Day records of every week that touches the month (the weekly tolerance and the weekly hours need whole weeks)."""
-    out: dict = {}
-    q = select(attendance_day).where(attendance_day.c.d >= week_start(ym + "-01"), attendance_day.c.d <= clock.add_days(week_start(clock.month_end(ym)), 6)).order_by(attendance_day.c.d)
-    for r in c.execute(q).mappings():
-        out.setdefault(r["emp_id"], []).append(dict(r))
-    return out
+def month_rows(c, ym: str, only: str = "") -> dict:
+    """Day records of every week that touches the month (the weekly tolerance and the weekly hours need whole weeks).
+    `only`: the records of that one employee."""
+    def read() -> dict:
+        out: dict = {}
+        q = select(attendance_day).where(attendance_day.c.d >= week_start(ym + "-01"), attendance_day.c.d <= clock.add_days(week_start(clock.month_end(ym)), 6)).order_by(attendance_day.c.d)
+        res = c.execute(q)
+        keys = tuple(res.keys())
+        at = keys.index("emp_id")
+        for r in res:
+            out.setdefault(r[at], []).append(dict(zip(keys, r)))
+        return out
+    # 29-Dec-2026 (speed): a month is read once per request (a review screen asked for the same month once per
+    # evaluation). Every caller gets its own copy of the records, as before.
+    return {e: [dict(r) for r in rows] for e, rows in memo.get(c, ("month_rows", ym), read).items() if not only or e == only}
 
 
 def hourly_rate(c, emp: dict, ym: str, R: Rules):
-    t = employee_salary
-    ctc = c.execute(select(t.c.ctc).where(t.c.emp_id == emp["id"], t.c.eff <= clock.month_end(ym)).order_by(t.c.eff.desc(), t.c.id.desc())).scalar()
+    def read() -> dict:                      # 29-Dec-2026 (speed): the salary table once per request, not once per employee and month
+        out: dict = {}
+        for e, eff, i, amount in c.execute(select(employee_salary.c.emp_id, employee_salary.c.eff, employee_salary.c.id, employee_salary.c.ctc)):
+            out.setdefault(e, []).append((eff, i, amount))
+        return out
+    last = clock.month_end(ym)
+    ctc = max((r for r in memo.get(c, "salaries", read).get(emp["id"], ()) if r[0] <= last), default=(None, None, None))[2]
     v = R.values(ym + "-01", emp)
     return ctc / 12 / (v["payDays"] * v["hoursPerDay"]) if ctc else None
 
@@ -996,4 +1055,5 @@ ACTIONS = {"leave.apply": leave_apply, "leave.decide": leave_decide, "leave.canc
            "hol.save": hol_save, "hol.remove": hol_remove, "hol.step": hol_step, "rule.propose": rule_propose,
            "rule.decide": rule_decide, "rule.simulate": rule_simulate, "shift.propose": shift_propose,
            "shift.decide": shift_decide, "shift.withdraw": shift_withdraw, "rule.withdraw": rule_withdraw, "shift.allocate": shift_allocate, "shift.allocEnd": shift_alloc_end, "shift.allocDelete": shift_alloc_delete, "shift.retire": shift_retire, "user.save": user_save,
+           "user.ssoLink": user_sso_link, "user.clearPasswords": user_clear_passwords,
            "policy.ack": acknowledge, "cfg.time": time_format, "export.log": export_log}

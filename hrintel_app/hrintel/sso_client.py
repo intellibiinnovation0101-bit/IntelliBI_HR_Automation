@@ -30,8 +30,10 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 try:
     from .sso_switcher import cards_script as cards_js, script as switcher_js
+    from . import intellibi_theme as _theme
 except ImportError:      # pragma: no cover
     from sso_switcher import cards_script as cards_js, script as switcher_js
+    import intellibi_theme as _theme
 
 COOKIE_ID = "ibi_sso"
 COOKIE_STATE = "ibi_sso_state"
@@ -128,6 +130,7 @@ class SSOClient:
         self.dead_emps: Dict[str, int] = {}          # employee ID -> identities issued at or before this time are void
         self._beat: Dict[str, float] = {}
         self._day: Dict[str, Any] = {}        # sid -> (time read, answer): the header clock is read at most every 15 s per session
+        self._theme: Dict[str, Any] = {}      # sid -> (time read, theme)
         self._rev_since, self._rev_at = 0, 0.0
         self._lock = threading.Lock()
 
@@ -226,6 +229,29 @@ class SSOClient:
             self._day = {k: v for k, v in self._day.items() if t - v[0] < 60}
         self._day[sid] = (t, r)
         return r
+
+    def theme(self, sid: str) -> str:
+        """The person's saved appearance ('' = Classic Light). Cached 15 s per session; an unreachable identity service
+        just keeps the last answer (the look is never worth a delay)."""
+        t = self.now()
+        hit = self._theme.get(sid)
+        if hit and t - hit[0] < 15:
+            return hit[1]
+        r = self._post("/api/theme", {"app": self.cfg.app, "secret": self.cfg.secret, "sid": sid, "op": "get"})
+        if not isinstance(r, dict) or "theme" not in r:
+            return hit[1] if hit else ""
+        if len(self._theme) > 500:
+            self._theme = {k: v for k, v in self._theme.items() if t - v[0] < 60}
+        self._theme[sid] = (t, str(r["theme"]))
+        return str(r["theme"])
+
+    def set_theme(self, sid: str, value: str) -> bool:
+        """The person's own choice, saved centrally so every portal and device shows the same look."""
+        r = self._post("/api/theme", {"app": self.cfg.app, "secret": self.cfg.secret, "sid": sid, "op": "set", "theme": value})
+        ok = bool(isinstance(r, dict) and r.get("ok"))
+        if ok:
+            self._theme[sid] = (self.now(), value)
+        return ok
 
     @property
     def enforcing(self) -> bool:
@@ -332,6 +358,31 @@ class SSOClient:
             except Exception:
                 return JSONResponse({"ok": False}, status_code=400, headers={"Cache-Control": "no-store"})
             ok = self.quiet(p["sid"], on)
+            return JSONResponse({"ok": ok}, status_code=200 if ok else 502, headers={"Cache-Control": "no-store"})
+
+        @r.get("/sso/theme")
+        def sso_theme(request: Request):
+            if not self.cfg.enabled:
+                return JSONResponse({"enabled": False}, headers={"Cache-Control": "no-store"})
+            p = self.identity(request)
+            if not p:
+                return JSONResponse({"enabled": True, "error": "not signed in"}, status_code=401, headers={"Cache-Control": "no-store"})
+            return JSONResponse({"enabled": True, "theme": self.theme(p["sid"])}, headers={"Cache-Control": "no-store"})
+
+        @r.post("/sso/theme")
+        async def sso_theme_set(request: Request):
+            if not self.cfg.enabled:
+                return JSONResponse({"enabled": False, "ok": False}, headers={"Cache-Control": "no-store"})
+            p = self.identity(request)
+            if not p or request.headers.get("x-ibi") != "1":      # a page on another site cannot send this header
+                return JSONResponse({"ok": False}, status_code=403 if p else 401, headers={"Cache-Control": "no-store"})
+            try:
+                v = str((await request.json()).get("theme", ""))
+            except Exception:
+                return JSONResponse({"ok": False}, status_code=400, headers={"Cache-Control": "no-store"})
+            if v and v not in _theme.THEMES:
+                return JSONResponse({"ok": False}, status_code=400, headers={"Cache-Control": "no-store"})
+            ok = self.set_theme(p["sid"], v)
             return JSONResponse({"ok": ok}, status_code=200 if ok else 502, headers={"Cache-Control": "no-store"})
 
         @r.get("/sso/cards.js")

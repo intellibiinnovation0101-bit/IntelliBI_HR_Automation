@@ -14,7 +14,8 @@ from .service import balances, month
 
 MONTHS = 2                                  # months sent at once; older ones are fetched when opened
 OPEN = ("Pending", "Cancellation Requested")
-LOGIN_ACTS = ("Created login", "Changed login", "Signed in", "Set password")
+LOGIN_ACTS = ("Created login", "Changed login", "Signed in", "Set password",
+              "Sent IntelliBI setup link", "Reset IntelliBI password", "Removed HRIntel password")      # 29-Dec-2026: one password per person
 
 
 def _employees(x: Ctx) -> list:
@@ -125,7 +126,8 @@ def build(x: Ctx) -> dict:
     more = modules.snap(x, add)
     out = dict(
         today=today, me=x.id, letters=x.letters, roles=sorted(x.roles), can=x.can, scope=sorted(x.scope), emp=_employees(x),
-        cfg=dict(time12=bool(get_setting(c, "time12")), emailMode=x.cfg.get("email_mode", "log"), demo=bool(x.cfg.get("demo"))), rv=v,
+        cfg=dict(time12=bool(get_setting(c, "time12")), emailMode=x.cfg.get("email_mode", "log"), demo=bool(x.cfg.get("demo")),
+                 sso=x.cfg.get("sso_mode", "off")), rv=v,           # 29-Dec-2026: off | shadow | enforce (the Users page follows it)
         shifts=shifts, myShift={e: S.of(x.people[e], today).code for e in x.scope},
         # weekly hours adjustment: the people it applies to today (the most minutes one day may use, 0 = no limit)
         wadj={e: lim for e in x.scope if (lim := S.adjustment(x.people[e], today)) is not None},
@@ -150,11 +152,15 @@ def build(x: Ctx) -> dict:
     if x.can["users"]:
         users = {r["emp_id"]: r for r in c.execute(select(app_user)).mappings()}
         out["users"] = []
+        # 29-Dec-2026: one password per person. While the IntelliBI sign-in is on, a login needs no password of HRIntel's own, so
+        # "Password Not Set" no longer applies; `lp` marks a login that still has one (or a waiting HRIntel link) for the Director to remove.
+        sso, keep = x.cfg.get("sso_mode", "off") != "off", set(x.cfg.get("sso_keep") or []) | {x.id}      # the same people service.user_clear_passwords keeps
         for e in x.people.values():
             u = users.get(e["id"])
-            st = "No Login" if not u else "Disabled" if not u["active"] else "Active" if u["hash"] or x.cfg.get("demo") else "Password Not Set"
+            st = "No Login" if not u else "Disabled" if not u["active"] else "Active" if u["hash"] or x.cfg.get("demo") or sso else "Password Not Set"
             out["users"].append(dict(id=e["id"], name=e["name"], dept=e["dept"], status=e["status"], email=u["email"] if u else e["email"], st=st,
-                                     roles=[r for r in u["roles"].split(",") if r] if u else [], last=u["last_login"] if u else ""))
+                                     roles=[r for r in u["roles"].split(",") if r] if u else [], last=u["last_login"] if u else "",
+                                     lp=bool(sso and u and (u["hash"] or u["setup_hash"]) and e["id"] not in keep), work=e["email"]))
     if x.can["integ"] or x.can["refresh"]:
         runs = c.execute(select(sync_run).order_by(sync_run.c.id.desc()).limit(20)).mappings()
         out["sync"] = dict(source=x.cfg.get("attendance_source", "none"), every=x.cfg.get("refresh_minutes"), runs=[dict(r) for r in runs])

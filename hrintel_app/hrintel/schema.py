@@ -296,6 +296,8 @@ def open_engine(url: str):
     md.create_all(eng)
     upgrade(eng)
     brand_names(eng)
+    from . import memo                               # 29-Dec-2026 (speed): what a request already read is kept for that request
+    memo.install(eng)
     if url.startswith("sqlite"):
         with eng.begin() as c:                       # the database itself refuses a change, not only the application
             for t in _IMMUTABLE:

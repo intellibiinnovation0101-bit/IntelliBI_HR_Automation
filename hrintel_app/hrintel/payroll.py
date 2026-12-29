@@ -12,7 +12,7 @@ import math
 
 from sqlalchemy import delete, insert, select, update
 
-from . import clock, documents, employee_import, flow, letters
+from . import clock, documents, employee_import, flow, letters, memo
 from .access import Ctx, Forbidden, Refuse
 from .engine import assess
 from .rules import RANK, Rules, applies
@@ -32,7 +32,8 @@ INPUT = {"Employee ID": "emp", "Month": "ym", "Rule ID": "rule", "Target": "targ
 # ── structure ───────────────────────────────────────────────────────────────
 def structure(c, emp: dict | None, on: str) -> dict:
     """The approved split of the salary for this employee; the sample one until a structure is approved."""
-    rows = [dict(r) for r in c.execute(select(salary_structure).where(salary_structure.c.status.in_(("Active", "Superseded", "Draft")))).mappings()]
+    # 29-Dec-2026 (speed): the structures are read once per request, not once per employee
+    rows = memo.get(c, "structures", lambda: [dict(r) for r in c.execute(select(salary_structure).where(salary_structure.c.status.in_(("Active", "Superseded", "Draft")))).mappings()])
     mine = [r for r in rows if applies(r["scope"], r["target"], emp)]
     live = [r for r in mine if r["status"] != "Draft" and r["eff"] <= on and (not r["till"] or r["till"] >= on)]
     r = max(live, key=lambda z: (RANK[z["scope"]], z["eff"], z["id"])) if live else max(mine, key=lambda z: z["id"])

@@ -97,7 +97,7 @@ def scan(c, cfg: dict) -> int:
         if r["status"] == "Pending" and a and e:
             n += _queue(c, mode, f"co:{r['id']}:pending", "Compensatory Off Awaiting Approval", a, to(a), f"Compensatory Off claim of {e['name']} awaits your decision",
                         [f"{e['name']} worked on {r['hname'] or 'a holiday'} ({nice(r['d'])}). Approving credits {r['days']:g} day(s) of Compensatory Off.",
-                         "Open HRIntel > My Tasks."], False)
+                         "Open HRIntel > Tasks."], False)
         elif r["status"] == "Credited" and e:
             n += _queue(c, mode, f"co:{r['id']}:credited", "Compensatory Off Credited", e, to(e), f"{r['days']:g} day(s) of Compensatory Off credited",
                         [f"For working on {r['hname'] or 'a holiday'} ({nice(r['d'])}), {r['days']:g} day(s) of Compensatory Off were added to your balance.",

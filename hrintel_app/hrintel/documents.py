@@ -87,7 +87,7 @@ def template(c, name: str):
     t = c.execute(select(doc_template).where(doc_template.c.name == name)).mappings().one()
     v = c.execute(select(doc_version).where(doc_version.c.tpl == t["id"], doc_version.c.status == "Active").order_by(doc_version.c.ver.desc())).mappings().first()
     if not v:
-        raise Refuse(f"The {name} template is not approved yet. See Configuration > Templates.")
+        raise Refuse(f"The {name} template is not approved yet. See Settings > Templates.")
     return t, v
 
 

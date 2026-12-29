@@ -35,7 +35,7 @@ const rLegend = () => `<div class="lg">${D.shifts.filter(s => s.status==='Active
 let REDIT = null;
 function rosterTab(p){
   const R = rost(), ws = p.w || weekStart(TODAY), ids = Object.keys(R.flex).filter(inScope).sort((a,b) => E(a).name.localeCompare(E(b).name));
-  if(!ids.length) return `<div class="card empty"><b>Nobody Is On A Flexible Schedule</b>HR sets a department or an employee to a flexible shift or weekly off in Configuration › HR Policies › Shift Master › Allocate Shift. Everyone else keeps their fixed shift and weekly off.</div>`;
+  if(!ids.length) return `<div class="card empty"><b>Nobody Is On A Flexible Schedule</b>HR sets a department or an employee to a flexible shift or weekly off in Settings › Policies › Shift Master › Allocate Shift. Everyone else keeps their fixed shift and weekly off.</div>`;
   const mv = n => J({ tab:'roster', w:addD(ws, 7*n) }), first = R.start, last = addD(R.start, (R.plan[ids[0]]||[]).length - 7);
   const edit = REDIT && REDIT.ws===ws ? REDIT : null, mineIds = ids.filter(id => R.flex[id].planner);
   const head = `<div class="tb"><button class="b sec s" ${ws<=first?'disabled':''} data-go="att-daily" data-p="${mv(-1)}">Previous Week</button><b style="padding:0 6px">Week of ${rWeekName(ws)}</b><button class="b sec s" ${ws>=last?'disabled':''} data-go="att-daily" data-p="${mv(1)}">Next Week</button>

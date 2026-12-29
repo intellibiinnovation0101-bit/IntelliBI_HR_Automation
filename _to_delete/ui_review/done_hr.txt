@@ -1,0 +1,19 @@
+tests/test_attendance_loader.py 17 passed in 0.93s
+tests/test_attendance_checks.py 13 passed in 1.13s
+tests/test_brand_name.py 2 passed in 1.71s
+tests/test_entry_script.py 1 passed in 0.66s
+tests/test_google_sink.py 1 passed in 0.62s
+tests/test_compoff.py 10 passed, 1 warning in 9.88s
+tests/test_concessions.py 21 passed, 1 warning in 10.16s
+tests/test_concessions_browser.py 3 passed in 20.31s
+tests/test_hrintel_sync.py 1 passed in 2.79s
+tests/test_hrintel_tls.py 2 passed, 1 warning in 3.07s
+tests/test_onboarding_sync.py 3 passed in 0.52s
+tests/test_hrintel_documents.py 12 passed, 1 warning in 21.73s
+tests/test_sso_phase1.py 3 passed in 0.95s
+tests/test_hrintel_modules.py 25 passed, 1 warning in 28.69s
+tests/test_sso_phase2.py 9 passed, 1 warning in 21.42s
+tests/test_weekly_adjust.py 31 passed, 1 warning in 16.26s
+tests/test_hrintel.py 64 passed, 1 warning in 62.52s (0:01:02)
+tests/test_quick_links_browser.py 1 failed, 6 passed in 44.54s
+tests/test_weekly_adjust_browser.py 3 passed in 31.36s

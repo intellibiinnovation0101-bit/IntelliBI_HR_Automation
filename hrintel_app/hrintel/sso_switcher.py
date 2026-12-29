@@ -223,7 +223,7 @@ to{opacity:0;transform:translateY(-10px)}
 .ibi-pop .cs{margin:2px 0 10px;padding:8px 10px;border:1px dashed var(--acc);border-radius:10px;font-size:12.5px;line-height:1.45;color:#26354d}
 .ibi-pop .cs b{display:flex;gap:6px;align-items:center;font-size:10.5px;letter-spacing:.7px;text-transform:uppercase;color:var(--accT);margin-bottom:2px}
 .ibi-pop .cs svg{width:14px;height:14px;flex:none}
-.ibi-pop .cd{position:absolute;left:0;bottom:0;height:3px;width:100%;background:var(--acc);transform-origin:left;animation:ibi-cdw 45s linear forwards;opacity:.8}
+.ibi-pop .cd{position:absolute;left:0;bottom:0;height:3px;min-height:0;width:100%;padding:0;border:0;border-radius:0;display:block;background:var(--acc);transform-origin:left;animation:ibi-cdw 45s linear forwards;opacity:.8}
 .ibi-pop:hover .cd,.ibi-pop:focus-within .cd{animation-play-state:paused}
 @keyframes ibi-cdw{to{transform:scaleX(0)}
 }
