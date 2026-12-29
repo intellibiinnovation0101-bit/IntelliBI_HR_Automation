@@ -85,7 +85,7 @@ async function send(action, data, o={}){                   // one action; the an
   document.querySelectorAll('#ov .ferr').forEach(x => { x.textContent = ''; }); document.querySelectorAll('#ov .bad').forEach(x => x.classList.remove('bad'));
   try {
     const r = await api('do/'+action, data); load(r.snap); if(!o.keep) closeOv(); if(D) render();
-    if(r.message) toast(r.message, 'ok'); if(o.then) o.then(r.data); return r.data;
+    if(r.message && !o.quiet) toast(r.message, 'ok'); if(o.then) o.then(r.data); return r.data;
   } catch(e){
     const f = e.field && $('#f_'+e.field), x = e.field && document.getElementById('f_'+e.field+'-e');
     if(x){ x.textContent = e.message; if(f){ f.classList.add('bad'); f.focus(); } } else toast(e.message, 'er'); return null;

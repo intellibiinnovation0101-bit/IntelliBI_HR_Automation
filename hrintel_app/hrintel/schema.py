@@ -222,7 +222,12 @@ doc_version = Table("doc_version", md, _pk(), _c("tpl", ID, index=True), _n("ver
 document = Table(
     "document", md, _c("id", ID, primary_key=True), _c("emp_id", ID, index=True), _c("type", String(60)), _c("name"), _c("period", String(20)), _c("status", String(30)),
     _c("on", D), _n("restricted", False, Boolean), _n("pay", False, Boolean), _j("body"), Column("file", Integer), _n("tpl_ver", 0), _c("by_id", ID), _c("pub_on", D),
-    _c("note", String(500)))
+    _c("note", String(500)),
+    _c("src", String(12)), _c("issued_on", D), _c("sha", String(64)), Column("frozen", Integer))   # 28-Dec-2026: generated / uploaded / imported, the date an imported paper was first issued, SHA-256 of its file, the final PDF kept at publication
+import_batch = Table("import_batch", md, _c("id", ID, primary_key=True), _c("by_id", ID), _c("at", TS), _c("status", String(12)), _n("publish", False, Boolean), _n("made", 0))
+import_item = Table("import_item", md, _pk(), _c("batch", ID, index=True), _c("name"), _n("size"), Column("data", LargeBinary, nullable=False), _c("sha", String(64)), _c("emp_id", ID),
+                    _c("type", String(60)), _c("period", String(20)), _c("issued_on", D), _c("state", String(12)), _c("reason", String(300)), _c("cands", String(300)), _c("page", String(20)),
+                    _c("doc_id", ID))
 
 # ── performance ──
 review_cycle = Table("review_cycle", md, _c("id", ID, primary_key=True), _c("name"), _c("kind", String(20)), _c("d1", D), _c("d2", D), _c("due", D), _c("status", String(20)),
@@ -265,6 +270,19 @@ def upgrade(eng) -> list:
     return added
 
 
+def brand_names(eng) -> int:
+    """28-Dec-2026: the company name is IntelliBI in every employee name (a record entered as Intellibi is corrected once)."""
+    from .brand import brand_name
+    n = 0
+    with eng.begin() as c:
+        for eid, name in c.exec_driver_sql("SELECT id, name FROM employee").fetchall():
+            fixed = brand_name(name)
+            if fixed != name:
+                c.exec_driver_sql("UPDATE employee SET name=? WHERE id=?", (fixed, eid))
+                n += 1
+    return n
+
+
 def open_engine(url: str):
     kw = {"connect_args": {"check_same_thread": False, "timeout": 30}} if url.startswith("sqlite") else {}
     eng = create_engine(url, future=True, **kw)
@@ -277,6 +295,7 @@ def open_engine(url: str):
             cur.close()
     md.create_all(eng)
     upgrade(eng)
+    brand_names(eng)
     if url.startswith("sqlite"):
         with eng.begin() as c:                       # the database itself refuses a change, not only the application
             for t in _IMMUTABLE:

@@ -203,7 +203,18 @@ def _fonts(pdf):
     return "Helvetica", lambda s: s.replace("₹", "Rs. ").replace("–", "-").replace("—", "-").encode("latin-1", "replace").decode("latin-1")
 
 
-def pdf(company: str, body: list, footer: str = "") -> bytes:
+def pdf(company: str, body: list, footer: str = "", statement: bool = False, profile: dict | None = None) -> bytes:
+    """The IntelliBI letterhead (pdfbrand). If its fonts cannot be loaded the plain layout is used, so a document can always be downloaded."""
+    try:
+        from . import pdfbrand
+        return pdfbrand.render(profile or pdfbrand.profile({}), body, footer, "", statement)
+    except Exception:                                                    # noqa: BLE001 - never block a download
+        import logging
+        logging.getLogger("hrintel").warning("letterhead layout failed, plain layout used", exc_info=True)
+        return plain_pdf(company, body, footer)
+
+
+def plain_pdf(company: str, body: list, footer: str = "") -> bytes:
     from fpdf import FPDF
 
     class Doc(FPDF):

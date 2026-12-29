@@ -38,6 +38,7 @@ CAPS = {  # capability -> roles that hold it
     "payPrep": {"Finance Head", "Finance Executive"}, "payRun": {"Finance Head"}, "payReopen": {"Director"},
     "incAdjust": {"Director"}, "docMake": {"Director", "HR Head", "HR Executive", "Finance Head", "Finance Executive"},
     "restricted": {"Director", "HR Head"},                           # warning and PIP letters, performance concerns
+    "docImport": {"Director", "HR Head"},                            # import of documents issued before HRIntel (28-Dec-2026), and the letterhead
     "tplView": {"Director", "HR Head", "HR Executive", "Super Admin"}, "tplEdit": {"HR Head"}, "workflow": {"HR Head"},
     "perfAll": {"Director", "HR Head"}, "perfEdit": {"HR Head"}, "mi": {"Director"},
     "analytics": {"Director", "HR Head", "HR Executive"}, "links": {"Director", "HR Head", "Super Admin"}}

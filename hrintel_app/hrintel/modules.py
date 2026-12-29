@@ -9,7 +9,7 @@ import re
 
 from sqlalchemy import delete, func, insert, select, update
 
-from . import clock, documents, flow, hiring, letters, offboarding, onboarding, payroll, performance, roster, seed, service
+from . import clock, doc_import, documents, flow, hiring, letters, offboarding, onboarding, payroll, performance, roster, seed, service
 from .access import Ctx, Refuse
 from .schema import (leave_type, check_item, check_template, criteria_set, doc_template, doc_version, incentive_rule, leave_app, notification_rule, quick_link, regularization, rule,
                      rule_version, salary_structure)
@@ -174,7 +174,7 @@ def ack(x: Ctx, d: dict):
     return msg
 
 
-PARTS_OF_SNAP = (hiring, onboarding, offboarding, payroll, documents, performance, roster)
+PARTS_OF_SNAP = (hiring, onboarding, offboarding, payroll, documents, doc_import, performance, roster)
 ACTIONS: dict = {**service.ACTIONS, "policy.ack": ack, "ql.save": ql_save, "ql.step": ql_step, "ntf.save": ntf_save}
 for _m in (flow, *PARTS_OF_SNAP):
     ACTIONS.update(_m.ACTIONS)

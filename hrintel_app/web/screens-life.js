@@ -28,8 +28,18 @@ Object.assign(A, {
     ask('Approve '+what, 'The request moves to the next level, or takes effect when this is the last one.', 'Approve', (_r, v) => send('ap.decide', Object.assign({ id, ok:true }, v)), {cls:'ok', cancel:'Not Yet', extra:(r ? apAsk.res(r) : '') + area('reason','Remark (Optional)')}); }
 });
 /* letters and statements */
-const letterHtml = d => `<div class="letter"><h4>${esc(d.company.toUpperCase())}</h4>` + d.blocks.map(b => b.k==='h' ? `<p style="margin-top:12px"><b>${esc(b.t)}</b></p>` : b.k==='p' ? `<p>${esc(b.t).replace(/\n/g,'<br>')}</p>` :
-  `<div class="tw plain" style="margin:10px 0"><table>${b.head ? `<thead><tr>${b.head.map((h,i) => `<th class="${(b.num||[]).includes(i)?'num':''}">${esc(h)}</th>`).join('')}</tr></thead>` : ''}<tbody>${b.rows.map(r => `<tr>${r.map((c,i) => `<td class="${(b.num||[]).includes(i)?'num':''}">${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`).join('') + '</div>';
+const letterHtml = d => { const lh = d.lh || {}; let sig = false;
+  const blk = b => { if(b.k==='h') return `<p class="lh-h"><b>${esc(b.t)}</b></p>`;
+    if(b.k==='p'){ const t = b.t, one = !t.includes('\n');
+      if(sig){ sig = false; const l = t.split('\n'); return `<div class="lh-sg"><div class="lh-sl"></div><b>${esc(l[0])}</b>${l.slice(1).map(x => `<div class="mut">${esc(x)}</div>`).join('')}</div>`; }
+      if(one && /^Date:/.test(t)) return `<p class="lh-rd">${esc(t)}</p>`;
+      if(/^Subject:/.test(t)) return `<p class="lh-sj">${esc(t.replace(/^Subject:\s*/,''))}</p>`;
+      if(one && /^For .*,$/.test(t)){ sig = true; return `<p style="margin-top:14px">${esc(t)}</p>`; }
+      if(t==='CONFIDENTIAL') return '<p class="lh-cf">CONFIDENTIAL</p>';
+      return `<p>${esc(t).replace(/\n/g,'<br>')}</p>`; }
+    return `<div class="tw plain lh-tb" style="margin:10px 0"><table>${b.head ? `<thead><tr>${b.head.map((h,i) => `<th class="${(b.num||[]).includes(i)?'num':''}">${esc(h)}</th>`).join('')}</tr></thead>` : ''}<tbody>${b.rows.map(r => `<tr>${r.map((c,i) => `<td class="${(b.num||[]).includes(i)?'num':''}">${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`; };
+  return `<div class="letter lh"><div class="lh-hd"><img src="intellibi_logo.png" alt="${esc(d.company)}"><div class="lh-ct">${[['PHONE',lh.phone],['EMAIL',lh.email],['WEB',lh.website]].filter(x => x[1]).map(x => `<div><span>${x[0]}</span><b>${esc(x[1])}</b></div>`).join('')}</div></div><div class="lh-ln"></div>
+    <div class="lh-bd">${d.blocks.map(blk).join('')}</div><div class="lh-ft">${esc(lh.address||d.company)}<small>${[lh.cin&&'CIN '+lh.cin, lh.gst&&'GST '+lh.gst].filter(Boolean).join(' · ')}</small></div></div>`; };
 const pdfBtn = (kind, id) => `<a class="b sec" href="/api/pdf/${kind}/${encodeURIComponent(id)}" download>Download PDF</a>`;
 const fileLnk = (id, t='Open File') => id ? `<a class="lk" href="/api/file/${id}" target="_blank" rel="noopener">${t}</a>` : '—';
 async function readView(kind, id){ try { return letterHtml(await api(`view/${kind}/${encodeURIComponent(id)}`)); } catch(e){ return `<div class="note err">${esc(e.message)}</div>`; } }
@@ -254,14 +264,45 @@ Object.assign(A, {
     ov('Upload '+type, (type==='Form 16' ? '<div class="note warn">Upload the Form 16 issued by the statutory system. HRIntel never creates it.</div>' : '') + `<div class="fg">${own ? '' : field('f_emp','Employee',people('f_emp', scope().filter(e => type!=='Investment Declaration' || e.id!==D.me)),{req:1})}${type==='Other Document' ? inpt('name','Document Name','',{req:1}) : field('f_period','Financial Year',sel('f_period',[fy(0),fy(-1)],type==='Form 16'?fy(-1):fy(0)),{req:1})}${fileIn('File',type==='Form 16'?'.pdf':'.pdf,.png,.jpg,.jpeg,.docx,.xlsx',{req:1})}</div>`, btn('Upload','docUpOk',type)); },
   docUpOk(type){ sendForm('doc.upload', { type }); },
   async docView(id){ const d = D.docs.find(x => x.id===id); if(!d) return gone(); const e = E(d.e), pay = /Submitted|Accepted|Returned/.test(d.status), h = d.file ? `<div class="note">This document is an uploaded file. ${fileLnk(d.file)}</div>` : await readView('doc', id);
-    const fl = pay ? '' : /Generated|Published/.test(d.status) && !d.flow.length ? steps(['Generated','Published'], d.status==='Published'?2:1) : d.status==='Rejected' ? '' : steps(['Drafted','Approval','Published'], d.status==='Published'?3:d.status==='Approved'?2:1);
-    ov(esc(d.name), fl + (d.status==='Rejected' ? `<div class="note err"><b>Rejected.</b> ${esc(d.note)}</div>` : d.note ? `<div class="note">${esc(d.note)}</div>` : '') + (d.file ? kv([['Type', esc(d.type)],['Uploaded By', esc(d.by)],['Date', fmtD(d.on)],['Status', pill(d.status)]]) : '') + h + apHist(d),
+    const fl = pay || d.src==='imported' ? '' : /Generated|Published/.test(d.status) && !d.flow.length ? steps(['Generated','Published'], d.status==='Published'?2:1) : d.status==='Rejected' ? '' : steps(['Drafted','Approval','Published'], d.status==='Published'?3:d.status==='Approved'?2:1);
+    ov(esc(d.name), fl + (d.status==='Rejected' ? `<div class="note err"><b>Rejected.</b> ${esc(d.note)}</div>` : d.note ? `<div class="note">${esc(d.note)}</div>` : '') + (d.file ? kv(d.src==='imported' ? [['Type', esc(d.type)],['Source', 'Issued before HRIntel (imported file, kept unchanged)'],['Originally Issued', fmtD(d.iss||d.on)],['Imported By', esc(d.by)],['Status', pill(d.status)]] : [['Type', esc(d.type)],['Uploaded By', esc(d.by)],['Date', fmtD(d.on)],['Status', pill(d.status)]]) : '') + h + apHist(d),
      apBtns(d,'Document') + (d.status==='Approved' && can('docMake') && d.e!==D.me ? btn('Publish To Employee','docStep',[id,'Published'],'ok') : '') + (d.status==='Submitted' && can('payPrep') && d.e!==D.me ? btn('Return','docStep',[id,'Returned'],'dng') + btn('Accept','docStep',[id,'Accepted'],'ok') : '') + (d.file ? '' : pdfBtn('doc', id)), 'modal wide', esc(e.name)+' · '+d.id+(d.res?' · Restricted Access':'')); },
   docStep([id,to]){ const d = D.docs.find(x => x.id===id), t = { Published:['Publish Document', esc(E(d.e).name)+' can then view and download it.','Publish Document'], Accepted:['Accept Declaration','The declaration is marked as checked.','Accept'], Returned:['Return Declaration','The employee sees your reason and can upload it again.','Return'] }[to];
     ask(t[0], t[1], t[2], reason => send('doc.step', { id, to, reason }), {reason:to==='Returned', cls:to==='Returned'?'dng':'ok', cancel:'Go Back'}); }
 });
-const docCols = () => [ {k:'id',t:'Document ID',nw:1}, {k:'name',t:'Document Name',f:d=>`<a class="lk">${esc(d.name)}</a>`,v:d=>d.name}, {k:'emp',t:'Employee Name',f:d=>EN(d.e),v:d=>E(d.e).name}, {k:'type',t:'Document Type'}, {k:'status',t:'Status',f:d=>pill(d.status),v:d=>d.status}, {k:'on',t:'Date',f:d=>fmtD(d.on),v:d=>d.on,nw:1}, {k:'acc',t:'Access',f:d=>d.res?pill('Restricted','org'):'Standard',v:d=>d.res?'Restricted':'Standard'} ];
-V['doc-repo'] = { t:'Document Repository', open:id => A.docView(id), r:p => tbl('docs', docCols(), D.docs, { filters:['type','status','acc'], preset:p.f, row:d=>({act:'docView',arg:d.id}), empty:'No Documents Yet' }) };
+const docCols = () => [ {k:'id',t:'Document ID',nw:1}, {k:'name',t:'Document Name',f:d=>`<a class="lk">${esc(d.name)}</a>`,v:d=>d.name}, {k:'emp',t:'Employee Name',f:d=>EN(d.e),v:d=>E(d.e).name}, {k:'type',t:'Document Type'}, {k:'status',t:'Status',f:d=>pill(d.status)+(d.src==='imported'?' '+pill('Issued earlier','blu'):''),v:d=>d.status}, {k:'on',t:'Date',f:d=>fmtD(d.iss||d.on),v:d=>d.iss||d.on,nw:1}, {k:'acc',t:'Access',f:d=>d.res?pill('Restricted','org'):'Standard',v:d=>d.res?'Restricted':'Standard'} ];
+V['doc-repo'] = { t:'Document Repository', act:() => can('docImport') ? btn('Import Issued Documents','docImport',null,'sec') : '', open:id => A.docView(id), r:p => tbl('docs', docCols(), D.docs, { filters:['type','status','acc'], preset:p.f, row:d=>({act:'docView',arg:d.id}), empty:'No Documents Yet' }) };
+
+/* ---- documents issued before HRIntel: read the files, review every line, then create (HR Head and Director) ---- */
+const impBatch = () => (D.imp||[])[0];
+const impEmp = (it, all) => { const c = it.cands||[], rest = all.filter(e => !c.includes(e.id)); return `<select data-ch="impSet" data-id="${it.id}" data-f="emp"><option value="">Select Employee</option>${c.length ? `<optgroup label="Suggested">${c.map(i => opt(i, E(i).name, it.e)).join('')}</optgroup>` : ''}<optgroup label="All employees">${rest.map(e => opt(e.id, e.name+' · '+e.id, it.e)).join('')}</optgroup></select>`; };
+const impTable = () => { const b = impBatch(); if(!b) return '';
+  const n = s => b.items.filter(i => i.st===s).length, all = D.emp.slice().sort((a,c) => a.name.localeCompare(c.name)), mon = /Salary Slip|Incentive|Reimbursement/;
+  const row = it => { const sk = it.st==='Skip', pc = {Matched:'grn',Choose:'amb',Duplicate:'red',Skip:'gry'}[it.st] || 'gry';
+    return `<tr class="${sk?'dim':''}"><td><b>${esc(it.name)}</b>${it.page?`<div class="xs mut">${esc(it.page)}</div>`:''}</td><td>${sk?'—':impEmp(it, all)}</td>
+      <td>${sk?'—':`<select data-ch="impSet" data-id="${it.id}" data-f="type"><option value="">Select Type</option>${D.impTypes.map(t => opt(t,t,it.type)).join('')}</select>`}</td>
+      <td>${sk?'—':mon.test(it.type) ? `<input type="month" data-ch="impSet" data-id="${it.id}" data-f="period" value="${esc(it.period)}">` : `<input type="date" data-ch="impSet" data-id="${it.id}" data-f="on" value="${esc(it.on)}">`}</td>
+      <td>${pill(it.st==='Choose'?'Needs your choice':it.st,pc)}${it.why&&!sk?`<div class="xs mut">${esc(it.why)}</div>`:''}</td><td>${btn(sk?'Include':'Skip','impSkip',[it.id,!sk],'s sec')}</td></tr>`; };
+  return `<div class="tb"><b>${b.items.length} line(s)</b> ${pill(n('Matched')+' ready','grn')} ${n('Choose')?pill(n('Choose')+' need your choice','amb'):''} ${n('Duplicate')?pill(n('Duplicate')+' already in HRIntel','red'):''} ${n('Skip')?pill(n('Skip')+' skipped','gry'):''}</div>
+    <div class="tw"><table><thead><tr><th>File</th><th>Employee</th><th>Document Type</th><th>Issue Date / Month</th><th>Status</th><th></th></tr></thead><tbody>${b.items.map(row).join('')}</tbody></table></div>
+    <div class="f" style="margin-top:12px"><label><input type="checkbox" id="f_publish"> Publish to the employees now</label><div class="hint">Leave it off to publish later from the Document Repository. The employee sees a document only after it is published.</div></div>
+    <div class="tb">${btn('Import '+n('Matched')+' Document(s)','impGo',null,n('Matched')&&!n('Choose')&&!n('Duplicate')?'ok':'ok dis')} ${btn('Discard This Import','impDrop',null,'dng sec')}</div>`; };
+Object.assign(A, {
+  docImport(){ ov('Import Issued Documents', `<div class="note">For documents issued before HRIntel. HRIntel reads the employee, document type and issue date from each file name and PDF text, and you review every line before anything is created. Files are kept exactly as issued, encrypted, with a checksum. A document HRIntel already holds (same employee, type and date) is never created twice.</div>
+    <div class="fg">${field('f_files','Add Files',`<input type="file" id="f_files" multiple accept=".pdf,.zip,.csv,.xlsx" style="padding-top:6px">`,{full:1,hint:'PDF files, a ZIP of PDF files, or an index sheet (CSV or XLSX with the columns File, Employee, Type, Date) to correct the matches. At most 5 MB each. A PDF holding several employees (a payroll report) is split by page.'})}</div>
+    <div class="tb">${btn('Read Files','impRead',null,'s')}</div><div id="impBody">${impTable()}</div>`, '', 'modal wide'); },
+  async impRead(){ const files = [...($('#f_files').files||[])]; if(!files.length){ toast('Select at least one file.','er'); return; }
+    let batch = (impBatch()||{}).id || '';
+    for(const f of files){ if(f.size > 5e6){ toast(f.name+' is larger than 5 MB and was left out.','er'); continue; }
+      const data = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]||''); r.onerror = () => ok(null); r.readAsDataURL(f); });
+      if(data===null){ toast(f.name+' could not be read.','er'); continue; }
+      const r = await send('docimp.add', { batch, file:{ name:f.name, data } }, { keep:true, quiet:true }); if(r && r.batch) batch = r.batch; }
+    $('#impBody').innerHTML = impTable(); $('#f_files').value = ''; toast('Files read. Review each line below.','ok'); },
+  async impSet(v, el){ const d = { id:+el.dataset.id }; d[el.dataset.f] = v; await send('docimp.item', d, { keep:true, quiet:true }); $('#impBody').innerHTML = impTable(); },
+  async impSkip([id, skip]){ await send('docimp.item', { id, skip }, { keep:true, quiet:true }); $('#impBody').innerHTML = impTable(); },
+  impGo(){ const b = impBatch(); if(!b) return; send('docimp.commit', { batch:b.id, publish:$('#f_publish').checked }, { then:() => go('doc-repo', {}) }); },
+  impDrop(){ const b = impBatch(); if(b) ask('Discard This Import','Nothing has been created yet. The files read so far are removed.','Discard', () => send('docimp.cancel', { batch:b.id }), { cls:'dng', cancel:'Go Back' }); }
+});
 
 /* ================= Performance ================= */
 const cyc = id => D.cycles.find(c => c.id===id) || { id, name:id, status:'' };

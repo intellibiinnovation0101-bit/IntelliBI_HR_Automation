@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import binascii
 import datetime as dt
+import hashlib
 import json
 import re
 
@@ -25,7 +26,8 @@ TEMPLATES = [("TPL-01", "Offer Letter", "Director", "HR", "letter", False), ("TP
              ("TPL-13", "Full & Final Statement", "Finance Head", "FIN", "auto", False), ("TPL-14", "Annual Salary Statement", "Finance Head", "FIN", "auto", False),
              ("TPL-15", "Reimbursement Statement", "Finance Head", "FIN", "auto", False), ("TPL-16", "Form 16", "Statutory system", "FIN", "upload", False),
              ("TPL-17", "Investment Declaration", "Employee", "FIN", "upload", False), ("TPL-18", "Other Document", "—", "HR", "upload", False)]
-COMPANY = "IntelliBI Innovations Pvt. Ltd."
+COMPANY = "IntelliBI Innovations Technologies Pvt. Ltd."   # 28-Dec-2026: the registered name on the letterhead; `letterhead: name:` in config changes it
+STATEMENTS = ("Salary Slip", "Incentive Statement", "Full & Final Statement", "Annual Salary Statement", "Reimbursement Statement")
 DAYS = ("", "one day", "two days", "three days", "four days", "five days", "six days", "seven days")
 
 
@@ -41,17 +43,21 @@ def month_name(ym: str) -> str:
 
 
 def company(cfg: dict) -> str:
-    return cfg.get("company_name") or COMPANY
+    return (cfg.get("letterhead") or {}).get("name") or cfg.get("company_name") or COMPANY
 
 
 # ── files ───────────────────────────────────────────────────────────────────
+def b64(f: dict) -> bytes:
+    try:
+        return base64.b64decode(str(f.get("data") or "").split(",")[-1], validate=True)
+    except (binascii.Error, ValueError):
+        raise Refuse("The file could not be read. Select it again.", "file") from None
+
+
 def put_file(x: Ctx, d: dict, ref: str, pdf_only: bool = False) -> int:
     f = d.get("file") or {}
     name = re.sub(r"[^\w .()\-]", "_", str(f.get("name") or "").strip())[-120:]
-    try:
-        data = base64.b64decode(str(f.get("data") or "").split(",")[-1], validate=True)
-    except (binascii.Error, ValueError):
-        raise Refuse("The file could not be read. Select it again.", "file") from None
+    data = b64(f)
     mime = letters.check_file(name, data, pdf_only)
     return x.c.execute(insert(stored_file).values(ref=ref, name=name, mime=mime, size=len(data), data=x.keys.encrypt_bytes(data), by_id=x.id,
                                                   at=clock.stamp())).inserted_primary_key[0]
@@ -265,6 +271,9 @@ def render(x: Ctx, kind: str, rec: str):
             raise Forbidden("This document is not in your access.")
         if not r["body"]:
             raise Refuse("This document is an uploaded file.")
+        if r["frozen"]:                                                    # the PDF kept when it was published: later template or letterhead changes never alter it
+            f = one(x.c, stored_file, r["frozen"])
+            return f"{r['name']} - {x.name(r['emp_id'])}.pdf", x.keys.decrypt_bytes(f["data"])
         who, name, raw, final = x.name(r["emp_id"]), r["name"], r["body"], r["status"] in ("Approved", "Published", "Generated", "Replaced")
     elif kind == "offer":
         r = one(x.c, offer, rec)
@@ -274,7 +283,22 @@ def render(x: Ctx, kind: str, rec: str):
     else:
         raise Refuse("Unknown document.")
     foot = " · ".join(filter(None, (r["id"], foot, "" if final else "DRAFT, NOT APPROVED")))
-    return f"{name} - {who}.pdf", letters.pdf(company(x.cfg), json.loads(raw), foot)
+    from . import pdfbrand
+    data = letters.pdf(company(x.cfg), json.loads(raw), foot, kind == "doc" and r["type"] in STATEMENTS, pdfbrand.profile(x.cfg))
+    if kind == "doc" and r["status"] in ("Published", "Signed") and data.startswith(b"%PDF") and not foot_has_draft(foot):
+        freeze(x, r, data)
+    return f"{name} - {who}.pdf", data
+
+
+def foot_has_draft(foot: str) -> bool:
+    return "DRAFT" in foot
+
+
+def freeze(x: Ctx, r: dict, data: bytes) -> None:
+    """Keeps the final PDF of a published document (the first time it is opened after publication)."""
+    fid = x.c.execute(insert(stored_file).values(ref="doc:" + r["id"], name=f"{r['name']}.pdf", mime="application/pdf", size=len(data), data=x.keys.encrypt_bytes(data), by_id=x.id,
+                                                  at=clock.stamp())).inserted_primary_key[0]
+    x.c.execute(update(document).where(document.c.id == r["id"]).values(frozen=fid, sha=hashlib.sha256(data).hexdigest() if not r["sha"] else r["sha"]))
 
 
 def view(x: Ctx, kind: str, rec: str) -> dict:
@@ -282,7 +306,8 @@ def view(x: Ctx, kind: str, rec: str) -> dict:
     if not (x.can["pay"] if kind == "offer" else may_open(x, r)):
         raise Forbidden("This document is not in your access.")
     raw = r["letter"] if kind == "offer" else r["body"]
-    return dict(blocks=json.loads(raw) if raw else [], company=company(x.cfg))
+    from . import pdfbrand
+    return dict(blocks=json.loads(raw) if raw else [], company=company(x.cfg), lh=pdfbrand.profile(x.cfg))
 
 
 def snap(x: Ctx, steps) -> dict:
@@ -290,6 +315,7 @@ def snap(x: Ctx, steps) -> dict:
     for r in x.c.execute(select(*[c for c in document.c if c.name != "body"]).order_by(document.c.id.desc())).mappings():
         if r["status"] != "Replaced" and may_open(x, r):
             out.append(dict({k: r[k] for k in ("id", "type", "name", "period", "status", "on", "file", "note", "pub_on")}, e=r["emp_id"], res=bool(r["restricted"]),
+                            src=r["src"] or ("uploaded" if r["file"] else "generated"), iss=r["issued_on"],
                             by=x.name(r["by_id"]), **steps.of("document", r["id"])))
     res = dict(docs=out)
     if x.can["docMake"] or x.can["tplView"]:

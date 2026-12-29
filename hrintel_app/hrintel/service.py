@@ -7,6 +7,7 @@ import math
 from sqlalchemy import and_, delete, func, insert, select, update
 
 from . import clock, compoff
+from .brand import brand_name
 from .access import ROLES, Ctx, Forbidden, Refuse
 from .attendance import Shifts, coverage, holidays, process, put_setting, settled, weekly
 from .engine import assess, compute_day, week_start
@@ -377,7 +378,7 @@ def history(x, emp: str, eff: str, kind: str, detail: str) -> None:
 
 def _check_employee(x: Ctx, d: dict, old: dict | None) -> dict:
     eid = old["id"] if old else ""
-    v = dict(name=txt(d, "name", "the employee name", 1), dept=txt(d, "dept", "the department", 1),
+    v = dict(name=brand_name(txt(d, "name", "the employee name", 1)), dept=txt(d, "dept", "the department", 1),
              desig=txt(d, "desig", "the designation", 1), branch=txt(d, "branch"), doj=date(d, "doj", "the joining date"),
              type=d.get("type") or "Full-Time", email=txt(d, "email").lower(), personal_email=txt(d, "personal_email").lower(),
              phone=txt(d, "phone", most=40), dob=date(d, "dob", "the date of birth", False),
