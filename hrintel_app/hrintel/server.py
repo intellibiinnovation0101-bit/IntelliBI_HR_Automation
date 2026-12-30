@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, insert, select, update
 
 from . import clock, demo, documents, employee_import, importer, memo, modules, notify, seed, service, snapshot, tls
+from . import help as help_centre     # 30-Dec-2026: Help Centre (the manual, by role)
 from . import chat_away                     # 30-Dec-2026: who is on leave without a punch-in, for chat's out of office
 from . import chat_glue                     # 29-Dec-2026: IntelliBI Chat (Phase 1; off unless config/chat.json enables it)
 from . import sso_glue                      # 23-Dec-2026: IntelliBI sign-in (Phase 2; off unless config/sso.json enables it)
@@ -487,6 +488,12 @@ def create(cfg: dict, root: Path, worker: bool = True, sso_config=None) -> FastA
     @app.get("/api/snap")
     def snap(request: Request):
         return send_json(request, *h.snap_text(request))
+
+    @app.get("/api/help")
+    def help_topics(request: Request):
+        """30-Dec-2026: the user manual as THIS person may read it (hrintel/help.py: articles by role and permission)."""
+        with h.engine.connect() as c:
+            return send_json(request, as_json(help_centre.for_ctx(h.caller(c, request))))
 
     @app.get("/api/att")
     def att(request: Request, month: str):

@@ -1,8 +1,9 @@
 # HRIntel release from the Dell: pre-checks, blocking tests, version, boot test, approval, publish to GitHub.
 # Started by HRIntel_Deploy_Dell.bat. Same steps and banners as SalesIntel_Deploy_Dell.
-param([switch]$Check, [switch]$Yes, [string]$Branch = "claude/project-thread-hnaerm")
+param([switch]$Check, [switch]$Yes, [switch]$Retest, [switch]$Serial, [string]$Branch = "claude/project-thread-hnaerm")
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "hrintel_common.ps1")
+. (Join-Path $PSScriptRoot "fasttest.ps1")        # 30-Dec-2026: parallel tests, failures re-run alone, skipped when nothing changed
 $Root = Split-Path $PSScriptRoot -Parent
 Set-Location $Root
 $py = Join-Path $Root ".venv\Scripts\python.exe"
@@ -34,12 +35,10 @@ try {
     & $py -m compileall -q hrintel_app common tests | Out-Null
     if ($LASTEXITCODE) { throw "Python syntax error (python -m compileall)." }
     Ok "syntax"
-    $ErrorActionPreference = "Continue"
-    $t = & $py -m pytest -q -p no:cacheprovider tests 2>&1 | ForEach-Object { "$_" }
-    $rc = $LASTEXITCODE; $ErrorActionPreference = "Stop"
-    Add-Content $script:LogFile ($t | ForEach-Object { "           pytest: $_" }) -Encoding UTF8
-    if ($rc) { $t | Select-String -Pattern "^(FAILED|ERROR)" | Select-Object -First 8 | ForEach-Object { Fail $_ }; throw "Tests failed: $($t | Select-Object -Last 1)" }
-    Ok ($t | Select-Object -Last 1)
+    $ft = Invoke-FastPytest -Py $py -BaseArgs @("-m", "pytest", "-q", "-p", "no:cacheprovider", "tests") -Repo $Root -WorkDir $Root `
+        -StateFile (Join-Path $Root "output\deploy_tests_ok.json") -Retest:$Retest -Serial:$Serial -Paths @("tests")
+    if ($ft.Rc) { $ft.Output | Select-String -Pattern "^(FAILED|ERROR)" | Select-Object -First 8 | ForEach-Object { Fail $_ }; throw "Tests failed: $($ft.Summary)" }
+    Ok $ft.Summary
     if ($Check) { Banner ok "CHECK ONLY - TESTS PASSED, READY TO RELEASE" @("Run again without --check to release."); exit 0 }
 
     Step "Version"

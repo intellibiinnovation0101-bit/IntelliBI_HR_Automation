@@ -17,3 +17,5 @@ config/config.local.yaml
 data/
 HRINTEL ADDRESS.txt
 certs/
+# local backups made by Claude before an edit (never part of a release)
+**/_to_delete/

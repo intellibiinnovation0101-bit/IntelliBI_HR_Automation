@@ -17,7 +17,9 @@ function Write-Line([string]$s = "", [string]$Color = "") {
     if ($Color) { Write-Host $s -ForegroundColor $Color } else { Write-Host $s }
     if ($script:LogFile) { Add-Content -Path $script:LogFile -Value ("{0:HH:mm:ss} {1}" -f (Get-Date), $s) -Encoding UTF8 }
 }
-function Step([string]$t) { $script:StepN++; Write-Line ""; Write-Line "[$($script:StepN)/$($script:StepTotal)] $t" Cyan }
+$script:StepTimes = @(); $script:StepCur = $null
+function Close-Step { if ($script:StepCur) { $script:StepTimes += ,@($script:StepCur[0], ((Get-Date) - $script:StepCur[1]).TotalSeconds); $script:StepCur = $null } }
+function Step([string]$t) { Close-Step; $script:StepCur = @($t, (Get-Date)); $script:StepN++; Write-Line ""; Write-Line "[$($script:StepN)/$($script:StepTotal)] $t" Cyan }
 function Ok([string]$s) { Write-Line "      OK  $s" Green }
 function Info([string]$s) { Write-Line "      $s" }
 function Warn([string]$s) { Write-Line "      !   $s" Yellow }
@@ -26,6 +28,9 @@ function Banner([string]$Kind, [string]$Title, [string[]]$Lines = @()) {
     $c = @{ ok = "Green"; fail = "Red"; warn = "Yellow" }[$Kind]
     Write-Line ""; Write-Line ("=" * 78) $c; Write-Line "  $Title" $c
     foreach ($x in $Lines) { Write-Line "  $x" $c }
+    Close-Step
+    $slow = @($script:StepTimes | Where-Object { $_[1] -ge 5 } | ForEach-Object { "{0} {1}:{2:00}" -f (($_[0] -split " \(")[0]), [int][Math]::Floor($_[1] / 60), [int]($_[1] % 60) })
+    if ($slow.Count) { Write-Line ("  Time per step: " + ($slow -join " | ")) DarkGray }
     Write-Line ("  ({0} s - log: {1})" -f [int]((Get-Date) - $script:T0).TotalSeconds, $script:LogFile) DarkGray
     Write-Line ("=" * 78) $c
 }

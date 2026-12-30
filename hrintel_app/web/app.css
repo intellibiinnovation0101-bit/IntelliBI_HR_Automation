@@ -377,3 +377,28 @@ tbody tr:hover td{background:var(--kb-f0f6ff,#f0f6ff)}tbody tr:hover td:first-ch
 @media(max-width:860px){.hd{margin:-14px -14px 12px;padding:10px 14px 13px}.mh{padding:11px 14px 13px}.tb{padding:8px 10px}}
 /* 29-Dec-2026 menu: the pages of a My Team entry are tabs on the page at every width */
 .subnav.team{display:flex}
+
+/* 30-Dec-2026: Help Centre. The ? icon is a .bell button (same size, colour, hover and focus as the bell and the chat
+   icon); the panel hangs under it like the account menu. Topics come from the server by role (hrintel/help.py). */
+.hcw{position:relative;display:flex;align-items:center}
+.bell[aria-expanded="true"]{background:var(--tint)}
+.hcpanel{position:absolute;right:0;top:calc(100% + 8px);width:420px;max-width:calc(100vw - 24px);max-height:calc(100vh - 96px);display:flex;flex-direction:column;background:var(--card,#fff);border:1px solid var(--line);border-radius:14px;box-shadow:0 16px 36px rgba(7,35,74,.18);z-index:60;overflow:hidden;text-align:left}
+.hcpanel[hidden]{display:none}
+.hc-h{display:flex;align-items:center;gap:6px;padding:10px 10px 8px 14px}.hc-h b{flex:1;color:var(--navy);font-size:15.5px}
+.hc-x{width:32px;height:32px;padding:0;border:0;border-radius:9px;background:none;color:var(--mut);display:inline-flex;align-items:center;justify-content:center;flex:none}
+.hc-x[hidden]{display:none}.hc-x:hover{background:var(--tint);color:var(--link,var(--blue))}.hc-x svg{width:18px;height:18px}
+.hc-q{margin:0 12px 8px;height:38px;border:1px solid var(--line);border-radius:10px;background:var(--field,var(--bg));color:var(--ink);padding:0 12px;font:inherit;flex:none}
+.hc-q[hidden]{display:none}
+.hc-b{overflow:auto;padding:2px 8px 12px}
+.hc-ct{padding:10px 8px 4px;font-size:11px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;color:var(--mut)}
+.hc-a{display:flex;align-items:baseline;gap:8px;width:100%;min-height:34px;padding:6px 8px;border:0;border-radius:8px;background:none;color:var(--navy);font-weight:600;font-size:13.5px;text-align:left}
+.hc-a small{margin-left:auto;font-weight:500;color:var(--mut);font-size:12px;white-space:nowrap}
+.hc-a:hover,.hc-a:focus-visible{background:var(--tint);color:var(--link,var(--blue));outline:none}
+.hc-art{padding:0 8px;color:var(--ink);font-size:13.5px;line-height:1.55}.hc-art .hc-ct{padding:8px 0 2px}
+.hc-art h3{margin:2px 0 8px;color:var(--navy);font-size:16px}.hc-art h4{margin:12px 0 4px;color:var(--navy);font-size:13.5px}
+.hc-art p{margin:0 0 8px}.hc-art ul,.hc-art ol{margin:0 0 8px;padding-left:20px}.hc-art li{margin-bottom:4px}
+.hc-art code{background:var(--tint);border-radius:4px;padding:0 4px;font-size:12.5px}
+.hc-art .hc-note{border-left:3px solid var(--blue);background:var(--tint);border-radius:0 8px 8px 0;padding:7px 10px;margin:0 0 8px}
+.hc-art a{color:var(--link,var(--blue));font-weight:600;text-decoration:underline}
+.hc-go{margin-top:10px}.hc-e{padding:18px 10px;color:var(--mut);text-align:center}
+@media(max-width:520px){.hcpanel{position:fixed;left:8px;right:8px;top:64px;width:auto;max-width:none}}

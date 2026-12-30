@@ -12,6 +12,8 @@ set ARGS=
 if "%~1"=="" goto go
 if /i "%~1"=="--check" set ARGS=%ARGS% -Check
 if /i "%~1"=="--yes" set ARGS=%ARGS% -Yes
+if /i "%~1"=="--retest" set ARGS=%ARGS% -Retest
+if /i "%~1"=="--serial" set ARGS=%ARGS% -Serial
 shift
 goto args
 :go
