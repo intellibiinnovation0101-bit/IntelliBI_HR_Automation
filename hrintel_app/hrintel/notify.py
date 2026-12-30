@@ -37,7 +37,7 @@ def _queue(c, mode: str, key: str, event: str, emp: dict, copy: dict, subject: s
         return 0
     cc = [copy["mgr"]] * bool(r and r["cc_mgr"]) + copy["hr"] * bool(r and r["cc_hr"])
     body = f"Dear {emp['name']},\n\n" + "\n".join(lines)
-    body += "\n\nIf this is not correct, open HRIntel > My Attendance and request a regularization." if day else ""
+    body += "\n\nIf this is not correct, open HRIntel > My Workspace > Attendance and request a regularization." if day else ""
     body += ("\n\nRegards,\nHuman Resources\nIntelliBI Innovations Technologies")
     c.execute(insert(notification).values(key=key, event=event, emp_id=emp["id"], to_addr=emp["email"], cc_addr=", ".join(a for a in cc if a and a != emp["email"]),
                                           subject=subject, body=body, status="Recorded" if mode == "log" else "Queued", at=clock.stamp()))
@@ -101,7 +101,7 @@ def scan(c, cfg: dict) -> int:
         elif r["status"] == "Credited" and e:
             n += _queue(c, mode, f"co:{r['id']}:credited", "Compensatory Off Credited", e, to(e), f"{r['days']:g} day(s) of Compensatory Off credited",
                         [f"For working on {r['hname'] or 'a holiday'} ({nice(r['d'])}), {r['days']:g} day(s) of Compensatory Off were added to your balance.",
-                         "You can use it from HRIntel > My Leaves > Apply For Leave."], False)
+                         "You can use it from HRIntel > My Workspace > Leave > Apply For Leave."], False)
     if clock.weekday(today) >= 4:                    # Friday to Sunday: the coming week's roster is due
         from .roster import missing
         nxt = clock.add_days(today, 7 - clock.weekday(today))

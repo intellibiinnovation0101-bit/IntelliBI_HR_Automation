@@ -160,7 +160,7 @@ def apply(x: Ctx, rid: int) -> None:
                  + ("Weekly Off" if code_of(S, e, d1) == OFF else (lambda s: f"{s.name}, {s.start // 60:02d}:{s.start % 60:02d} to {s.end // 60:02d}:{s.end % 60:02d}")(S.of(e, d1)))
                  for d1 in _days(rw["ws"]) if d1 in plan]
         _queue(c, mode, f"roster:{rid}:{eid}", "Roster Approved", e, dict(mgr=x.people.get(e["mgr"], {}).get("email", ""), hr=[]),
-               f"Your schedule for the week of {_nice(rw['ws'])}", ["Your schedule was approved:"] + lines + ["You can see it in HRIntel > My Attendance."], False)
+               f"Your schedule for the week of {_nice(rw['ws'])}", ["Your schedule was approved:"] + lines + ["You can see it in HRIntel > My Workspace > Attendance."], False)
 
 
 def _hook(x: Ctx, rec: str, event: str, step: dict, d: dict):

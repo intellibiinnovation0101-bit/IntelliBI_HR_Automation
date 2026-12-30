@@ -179,6 +179,74 @@ def _refresh(x: Ctx) -> None:
         _write(x, ym)
 
 
+def own_month(x: Ctx, ym: str):
+    """29-Dec-2026: the attendance deductions of the signed-in person for one month, exactly as payroll has them, so an
+    employee sees them from the first day of the month and not only on the salary slip. The figures are `compute` for
+    this one person (or, once the month is locked, the stored payroll line); nothing is calculated a second way. The
+    date lines repeat the day rules of `compute` only to say which date each unpaid day belongs to; when they do not
+    add up to the payroll figure (`ok` false) the page shows the totals without dates. Own record only: there is no
+    way to ask for another person."""
+    c, me, first, last = x.c, x.id, ym + "-01", clock.month_end(ym)
+    e = x.people.get(me)
+    if not e or e["doj"] > last:
+        return None
+    stage = c.execute(select(payroll_run.c.stage).where(payroll_run.c.ym == ym)).scalar()
+    z = None
+    if stage is not None and stage >= 7:                                # locked: the stored line is the payroll
+        z = next((json.loads(t) for t, in c.execute(select(payroll_line.c.data).where(payroll_line.c.ym == ym, payroll_line.c.emp_id == me))), None)
+    final = z is not None
+    if z is None:
+        rows = compute(x, ym, only=me) or compute(x, ym, only=me, final=True)      # a leaver's month is calculated through Full & Final
+        z = rows[0] if rows else None
+    if z is None:
+        return None
+    R = Rules(c)
+    v = R.values(last, e)
+    lwd = e["lwd"] if e["status"] in ("Notice Period", "Relieved") else ""
+    a, b = max(first, e["doj"]), min(last, lwd or last)
+    paid = bool(z.get("gross"))
+    day = z["gross"] / v["payDays"] if paid else None
+    lwp = {i for i, in c.execute(select(leave_app.c.id).where(leave_app.c.type == "LWP", leave_app.c.emp_id == me))}
+    wait = {r for r, in c.execute(select(regularization.c.d).where(regularization.c.emp_id == me, regularization.c.status == "Pending", regularization.c.d >= first, regularization.c.d <= last))}
+    asked = [(p, q) for p, q in c.execute(select(leave_app.c.d1, leave_app.c.d2).where(leave_app.c.emp_id == me, leave_app.c.status == "Pending", leave_app.c.d1 <= last, leave_app.c.d2 >= first))]
+    pend = lambda dt: dt in wait or any(p <= dt <= q for p, q in asked)  # noqa: E731
+    att = month_rows(c, ym, me).get(me, [])
+    out, days = [], 0.0
+    def add(dt, cat, n, why):
+        nonlocal days
+        days += n
+        out.append(dict(d=dt, cat=cat, days=n, amt=round(day * n, 2) if paid else None, why=why, pend=pend(dt) if dt else False))
+    if z.get("outside") or (not paid and (a != first or b != last)):
+        n = z["outside"] if paid else v["payDays"] - min(v["payDays"], sum(1 for _ in clock.days(a, b)))
+        if n:
+            add("", "Outside Employment", n, "Days of the month before the joining date or after the last working date.")
+    for r in att:
+        if not a <= r["d"] <= b:
+            continue
+        hl = bool(r["leave_id"]) and r["st"] != "On Leave"
+        if r["leave_id"] in lwp:
+            add(r["d"], "Leave Without Pay", .5 if hl else 1, "Approved Leave Without Pay.")
+        if r["st"] == "Absent":
+            add(r["d"], "Absent", 1, "No punches and no approved leave for this date.")
+        elif r["st"] == "Half Day" and (not hl or r["in_m"] is None and r["out_m"] is None):
+            add(r["d"], "Half Day", .5, "Counted as a half day.")
+        elif r["st"].startswith("Missing") and not hl:
+            add(r["d"], r["st"], .5, "Treated as a half day until a regularization request is approved.")
+    sh = assess([r for r in att if r["d"] <= b], ym, lambda dt: R.values(dt, e), hourly_rate(c, e, ym, R) if paid else None)
+    for r in sh["rows"]:
+        out.append(dict(d=r["d"], cat={"Hourly": "Hourly Deduction", "Fine": "Shortfall Fine"}.get(r["kind"], "Waived"), short=r["short"], hrs=r["hrs"],
+                        amt=(r["amt"] if r["kind"] != "Waived" else 0) if paid or r["kind"] != "Hourly" else None, why=r["why"], pend=pend(r["d"])))
+    out.sort(key=lambda r: r["d"])
+    if not paid:                                                        # no salary on record: days and hours, never an amount
+        return dict(m=ym, final=False, paid=False, unpaid=min(v["payDays"], days), hrs=sh["hrs"], nfine=sum(1 for r in sh["rows"] if r["kind"] == "Fine"),
+                    payDays=v["payDays"], hpd=v["hoursPerDay"], lines=out, ok=True)
+    ok = abs(min(v["payDays"], days) - z["lop"]) < .01 and round(sh["hrAmt"] or 0) == z["ded"] and round(sh["fine"]) == z["fine"]
+    lost = z["gross"] - z["earned"]
+    return dict(m=ym, final=final, paid=True, gross=z["gross"], day=round(day, 2), rate=z["rate"], payDays=v["payDays"], hpd=v["hoursPerDay"], unpaid=z["lop"], unpaidAmt=lost,
+                hrs=z["hrs"], ded=z["ded"], fine=z["fine"], nfine=sum(1 for r in sh["rows"] if r["kind"] == "Fine"), total=lost + z["ded"] + z["fine"], wait=z.get("wait", 0),
+                lines=out if ok else [], ok=ok)
+
+
 def lines(c, ym: str) -> list:
     return [json.loads(d) for d, in c.execute(select(payroll_line.c.data).where(payroll_line.c.ym == ym).order_by(payroll_line.c.emp_id))]
 

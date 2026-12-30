@@ -33,3 +33,13 @@ from loading in the sample company (introduced by the 29-Dec no-wrap rule).
 new names and for the Director having no workspace.
 
 Backup of the files before this change: `_to_delete/menu_names_pre_20261229_194940/`.
+
+## Parent menus open and close (29-Dec-2026, later the same day)
+A click on a parent opens it, the next click closes it, also while one of its pages is selected; the arrow and
+`aria-expanded` follow; the page, the address and the server are not touched. `S.open[key]` is true or false once the
+person or a navigation has set it; an untouched parent is open when it holds the current page (`grpOpen`). A navigation
+to another screen opens the parent it lands in; a tab, a filter and the 3-minute refresh leave the menu alone.
+Icons only (collapsed menu): a parent icon opens the wide menu with that parent open. Phone width: the submenus are
+not on screen, so a parent icon opens its first page as before. Tests: `tests/test_sidebar_browser.py` (7).
+Cause of the old behaviour: the parent of the current page was always drawn open (`S.open[k] || act`), so a click on
+it could not close it, and a click on any other parent also opened its first page.

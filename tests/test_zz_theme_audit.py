@@ -1,5 +1,5 @@
 """29-Dec-2026: appearance audit of the HRIntel screens. Opens every sidebar screen, the account menu and a popup in
-the chosen theme(s) (env IBI_THEMES, default 'classic,soft,vibrant,dark'; a few screens unless IBI_FULL=1), checks the contrast of every text on the screen
+the chosen theme(s) (env IBI_THEMES, default 'classic,sand,ocean,forest,indigo,rose,graphite,dark'; a few screens unless IBI_FULL=1), checks the contrast of every text on the screen
 (4.5:1; 3:1 for large text) and compares with Classic Light: a text may not be harder to read in a theme than the same
 kind of text is today.  Set IBI_SHOTS=<folder> to keep a screenshot of every screen."""
 import json
@@ -36,7 +36,7 @@ def live(tmp_path_factory):
 
 pw = pytest.importorskip("playwright.sync_api")
 AUD = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "theme_audit.js"), encoding="utf-8").read()
-THEMES = os.environ.get("IBI_THEMES", "classic,soft,vibrant,dark").split(",")
+THEMES = os.environ.get("IBI_THEMES", "classic,sand,ocean,forest,indigo,rose,graphite,dark").split(",")
 SHOTS = os.environ.get("IBI_SHOTS", "")
 QUICK = ["dash-hr", "tasks", "emp-master", "ql", "popup"]                      # the everyday check; IBI_ONLY=<screens> picks others, IBI_FULL=1 opens every screen
 ONLY = [] if os.environ.get("IBI_FULL") else [x for x in os.environ.get("IBI_ONLY", "").split(",") if x] or QUICK

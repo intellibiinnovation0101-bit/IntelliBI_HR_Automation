@@ -106,7 +106,9 @@ def test_manager_gets_my_team_and_keeps_every_page(pg):
     had = ["dash-hr", "dash-att", "emp-master", "emp-profiles", "emp-org", "att-daily", "att-monthly", "att-cal", "att-reg", "lv-apps", "lv-bal", "lv-hist", "ta-req", "ta-cand", "ta-iv",
            "onb-join", "onb-kt", "pf-q", "pf-a", "pf-fb", "pf-pip", "rep", "ql"]
     assert pg.evaluate("a => a.filter(r => !inMenu(r))", had) == []                    # nothing a manager had is lost
-    pg.click("#nav [data-arg='\"team\"']")                                 # opens the group on its first page
+    pg.click('#nav .navi[title="My Team"]')                              # a parent only opens or closes (29-Dec-2026)
+    assert pg.evaluate("S.route") == "ws-home"
+    pg.click("#nav [data-go='dash-hr']")
     assert pg.evaluate(H2) == "Team Overview" and pg.inner_text("#main .bc") == "My Team"
     assert pg.locator("#main .subnav.team a").all_inner_texts() == ["Overview", "Directory", "Profiles", "Org Chart", "Reports", "Quick Links"]
     assert pg.locator("#main .subnav.team").is_visible()
@@ -135,3 +137,14 @@ def test_holidays_are_listed_once(pg):
         _as(pg, role)
         assert pg.locator("#nav [data-go='lv-hol']").count() == 1
         assert pg.evaluate("menuAt('lv-hol').g[0]") == where
+
+
+def test_policy_task_opens_the_policies_page(pg):
+    _as(pg, "D")                                                # the Director has no My Workspace, but still acknowledges the policy
+    if pg.evaluate("taskList().some(t => t.id==='T-ACK')"):
+        pg.evaluate("A.taskOpen('T-ACK')")
+        assert pg.evaluate("S.route") == "ws-pol"
+        row = pg.locator("#main .it", has_text="Attendance and Working Hours Policy")      # the page may list other policies too (30-Dec-2026)
+        assert row.count() == 1 and row.locator("button:has-text('Read And Acknowledge')").count() == 1
+    _as(pg, "S")
+    assert pg.evaluate("taskList().filter(t => t.id==='T-ACK').every(t => t.go==='ws-pol')")

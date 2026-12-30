@@ -168,6 +168,8 @@ def ntf_save(x: Ctx, d: dict):
 def ack(x: Ctx, d: dict):
     """The policy acknowledgement also closes the onboarding activity of the employee."""
     msg = service.acknowledge(x, d)
+    if str((d or {}).get("policy") or "attendance-v1") != "attendance-v1":
+        return msg                                        # the Internal Communication Policy is acknowledged on its own; it does not touch onboarding
     from .schema import onb_case
     for r, in x.c.execute(select(onb_case.c.id).where(onb_case.c.emp_id == x.id)).all():
         onboarding.auto(x, "ONB", r, "Policy Acknowledgement")

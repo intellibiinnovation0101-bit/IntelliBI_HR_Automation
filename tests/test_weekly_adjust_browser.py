@@ -48,6 +48,7 @@ def _page(p, site, role, route):
     errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.goto(site)
+    pg.wait_for_selector("#roleSel", timeout=15000)       # the page has finished its own sign-in as the sample Director
     pg.evaluate("r => fetch('/api/demo/as', {method:'POST', headers:{'Content-Type':'application/json','X-HRIntel':'1'}, body: JSON.stringify({role:r})})", role)
     pg.goto(site + route); pg.reload()                    # the page opens as that role (29-Dec-2026: the Director has no My Workspace)
     return b, pg, errs

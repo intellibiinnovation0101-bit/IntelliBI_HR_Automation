@@ -980,10 +980,16 @@ def user_clear_passwords(x: Ctx, d: dict):
     return f"HRIntel passwords removed for {len(rows)} login(s). They sign in with IntelliBI from now on."
 
 
+POLICIES = {"attendance-v1": "Attendance and Working Hours Policy", "comm-v1": "Internal Communication Policy"}
+
+
 def acknowledge(x: Ctx, d: dict):
-    if not x.c.execute(select(policy_ack.c.at).where(policy_ack.c.emp_id == x.id, policy_ack.c.policy == "attendance-v1")).first():
-        x.c.execute(insert(policy_ack).values(emp_id=x.id, policy="attendance-v1", at=clock.stamp()))
-        audit(x, "Acknowledged policy", "Attendance and Working Hours Policy", emp=x.id)
+    key = str((d or {}).get("policy") or "attendance-v1")
+    if key not in POLICIES:
+        raise Refuse("This policy does not exist.")
+    if not x.c.execute(select(policy_ack.c.at).where(policy_ack.c.emp_id == x.id, policy_ack.c.policy == key)).first():
+        x.c.execute(insert(policy_ack).values(emp_id=x.id, policy=key, at=clock.stamp()))
+        audit(x, "Acknowledged policy", POLICIES[key], emp=x.id)
     return "Acknowledgement recorded."
 
 

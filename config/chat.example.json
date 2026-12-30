@@ -1,0 +1,4 @@
+{
+  "enabled": false,
+  "ws_url": "wss://chat.intellibi.internal/ws"
+}

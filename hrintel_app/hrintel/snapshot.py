@@ -89,13 +89,20 @@ def _tasks(x: Ctx, add, leaves, regs, rules, shifts, cals, ack, ends, cos=()) ->
                 today, f"{year}-12-31", "lv-hol", {"y": str(y)})
     if not ack:
         on = max(x.me["created_at"][:10] or today, x.me["doj"] or "")
-        add("T-ACK", "action", "Policy Acknowledgement", "Attendance and Working Hours Policy", on, clock.add_days(on, 7), "ws-docs", {})
+        add("T-ACK", "action", "Policy Acknowledgement", "Attendance and Working Hours Policy", on, clock.add_days(on, 7), "ws-pol", {})   # 29-Dec-2026: the policy has its own page
     asked = {e for e, in x.c.execute(select(probation_review.c.emp_id).where(probation_review.c.status == "Pending Approval"))}
     for e in x.people.values():
         if e["status"] == "Probation" and e["id"] not in asked | {x.id} and (e["mgr"] == x.id or x.can["decideAll"]):
             end = ends.get(e["id"], "9999")
             if end <= clock.add_days(today, 30):
                 add("T-PRB" + e["id"], "action", "Probation Review", f"{e['name']} · probation ends {end}", clock.add_days(end, -30), end, "onb-join", {"tab": "prob"})
+
+
+def _own(x: Ctx, m: dict) -> dict:
+    """29-Dec-2026: a month goes out with the signed-in person's own deduction lines (payroll.own_month)."""
+    from . import payroll
+    m["ded"] = payroll.own_month(x, m["m"])
+    return m
 
 
 def build(x: Ctx) -> dict:
@@ -111,7 +118,8 @@ def build(x: Ctx) -> dict:
         rows = c.execute(select(holiday).where(holiday.c.year == y).order_by(holiday.c.d == "", holiday.c.d, holiday.c.id)).mappings()
         if stage == 3 or x.can["holEdit"] or x.can["holApprove"]:
             cals.append(dict(year=y, stage=stage, rows=[dict(r) for r in rows]))
-    ack = c.execute(select(policy_ack.c.at).where(policy_ack.c.emp_id == x.id)).scalar() or ""
+    ack = c.execute(select(policy_ack.c.at).where(policy_ack.c.emp_id == x.id, policy_ack.c.policy == "attendance-v1")).scalar() or ""
+    ack_comm = c.execute(select(policy_ack.c.at).where(policy_ack.c.emp_id == x.id, policy_ack.c.policy == "comm-v1")).scalar() or ""
     first = c.execute(select(func.min(attendance_day.c.d)).where(attendance_day.c.emp_id.in_(x.scope))).scalar() or today
     months, m = [], today[:7]
     while m >= first[:7]:
@@ -137,9 +145,9 @@ def build(x: Ctx) -> dict:
         leaveTypes=[dict(r) for r in c.execute(select(leave_type).order_by(leave_type.c.sort)).mappings()], leaves=leaves, regs=regs,
         bal=balances(c, x.scope), co=cos, coBal=compoff.balances(c, sorted(x.scope)),
         history=[dict(e=h["emp_id"], eff=h["eff"], kind=h["kind"], detail=h["detail"]) for h in hist if h["emp_id"] in x.scope],
-        months=months or [today[:7]], data=[month(x, k) for k in (months or [today[:7]])[:MONTHS]], coverage=coverage(c),
+        months=months or [today[:7]], data=[_own(x, month(x, k)) for k in (months or [today[:7]])[:MONTHS]], coverage=coverage(c),
         hasPunches=bool(c.execute(select(raw_punch.c.id).limit(1)).first()),
-        rules=rules if wide or "S" in x.letters else [], tasks=tasks + more.pop("steps"), ack=ack, roleList=ROLES,
+        rules=rules if wide or "S" in x.letters else [], tasks=tasks + more.pop("steps"), ack=ack, ackComm=ack_comm, roleList=ROLES,
         probEnds={e: d for e, d in ends.items() if e in x.scope and x.people[e]["status"] == "Probation"}, **more)
     if x.can["bioMap"]:
         out["unmapped"] = unmapped(c)

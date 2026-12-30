@@ -53,11 +53,11 @@ def test_appearance_row(live):
         page.goto(live + "/#dash-hr"); page.reload(); page.wait_for_selector("#who:not([hidden])")
         assert theme(page) == ["classic", "classic"] and cookie(ctx) is None                 # Classic Light is what everybody has until they choose
         open_menu(page)
-        assert page.locator("#whomenu .ibi-ap .dot").count() == 5 and page.locator("#whomenu .ibi-ap .rst[aria-disabled=true]").count() == 1
+        assert page.locator("#whomenu .ibi-ap .dot").count() == 9 and page.locator("#whomenu .ibi-ap .rst[aria-disabled=true]").count() == 1
         row = page.locator("#whomenu .ibi-ap").bounding_box(); assert row["height"] <= 48           # one compact row
         names = page.eval_on_selector_all("#whomenu .ibi-ap .dot", "e => e.map(x => x.title)")
-        assert names == ["Classic Light", "Soft Light", "Vibrant Light", "Premium Dark", "System Default"]
-        page.hover("#whomenu .ibi-ap .dot[data-t=soft]"); assert theme(page)[0] == "soft"           # preview before choosing
+        assert names == ["Classic Light", "Warm Sand", "Ocean Teal", "Forest Green", "Royal Indigo", "Rose Berry", "Graphite", "Premium Dark", "System Default"]
+        page.hover("#whomenu .ibi-ap .dot[data-t=sand]"); assert theme(page)[0] == "sand"           # preview before choosing
         page.mouse.move(5, 300); time.sleep(.1); assert theme(page) == ["classic", "classic"]       # ...and back when the pointer leaves
         page.click("#whomenu .ibi-ap .dot[data-t=dark]")                                             # instant, the menu stays open
         assert theme(page) == ["dark", "dark"] and cookie(ctx) == "dark" and page.is_visible("#whomenu")

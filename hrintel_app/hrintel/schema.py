@@ -126,6 +126,8 @@ notification = Table(
     _c("event", String(60)), _c("emp_id", ID), _c("to_addr", String(300)), _c("cc_addr", String(500)), _c("subject", String(300)),
     _c("body", Text, nullable=False), _c("status", String(30)), _c("at", TS), _c("sent_at", TS),
     Column("tries", Integer, default=0), _c("error", String(300)))
+# 30-Dec-2026 (chat, out of office): who is on leave today without a punch-in (rebuilt every few minutes; chat gets only the ID and the last day, through Identity)
+chat_away = Table("chat_away", md, _c("emp_id", ID, primary_key=True), _c("d", D), _c("until", D), _c("at", TS))
 policy_ack = Table("policy_ack", md, _c("emp_id", ID, primary_key=True), _c("policy", String(40), primary_key=True), _c("at", TS))
 setting = Table("setting", md, _c("k", String(60), primary_key=True), _c("v", String(500)))
 

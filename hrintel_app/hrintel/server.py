@@ -11,6 +11,7 @@ import json
 import logging
 import sqlite3
 import threading
+import time
 from pathlib import Path
 
 from fastapi import Body, FastAPI, Request
@@ -19,6 +20,8 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, insert, select, update
 
 from . import clock, demo, documents, employee_import, importer, memo, modules, notify, seed, service, snapshot, tls
+from . import chat_away                     # 30-Dec-2026: who is on leave without a punch-in, for chat's out of office
+from . import chat_glue                     # 29-Dec-2026: IntelliBI Chat (Phase 1; off unless config/chat.json enables it)
 from . import sso_glue                      # 23-Dec-2026: IntelliBI sign-in (Phase 2; off unless config/sso.json enables it)
 from .access import Ctx, Forbidden, Refuse
 from .attendance import get_setting, process, put_setting
@@ -176,6 +179,17 @@ class App:
             notify.scan(c, self.cfg)
         return out
 
+    def away_tick(self) -> None:
+        """30-Dec-2026 (chat out of office): rebuild the "on leave, no punch-in" list at most every 5 minutes. A failure is logged and never stops anything."""
+        t = time.time()
+        if t - getattr(self, "_away_at", 0.0) < 300:
+            return
+        self._away_at = t
+        try:
+            chat_away.refresh(self.engine, self.lock)
+        except Exception:  # noqa: BLE001
+            log.exception("Out-of-office list failed")
+
     def load_mark(self) -> float:
         """When the attendance load (pyAttendanceSqlLoad, 8 times a day) last finished: it writes cache/attendance_load.done."""
         try:
@@ -187,7 +201,7 @@ class App:
         every = max(1, int(self.cfg.get("refresh_minutes", 15))) * 60
         while not self.stop.is_set():
             seen = self.load_mark()
-            for step in (self.daily, self.refresh, lambda: notify.send(self.engine, self.cfg, self.lock, self.root / "credentials" / "hr_mail.json")):
+            for step in (self.daily, self.refresh, self.away_tick, lambda: notify.send(self.engine, self.cfg, self.lock, self.root / "credentials" / "hr_mail.json")):
                 try:
                     step()
                 except Exception:  # noqa: BLE001 — one failed step is logged and tried again; it never stops the server
@@ -196,6 +210,7 @@ class App:
             waited, poll = 0.0, getattr(self, "poll", 30)
             while waited < every and not self.stop.wait(poll):
                 waited += poll
+                self.away_tick()
                 if self.load_mark() != seen:
                     log.info("Attendance load finished - reading the new punches now")
                     break
@@ -241,12 +256,17 @@ def create(cfg: dict, root: Path, worker: bool = True, sso_config=None) -> FastA
 
         app.include_router(h.sso.client.router(issue_local=_sso_issue, clear_local=lambda resp: resp.delete_cookie(h.cookie)))
 
+    h.chat = chat_glue.load(Path(root))          # 29-Dec-2026: IntelliBI Chat (off by default); HRIntel only serves the window and relays a ticket
+    app.include_router(chat_glue.router(h))
     from .intellibi_theme import assets_router as _theme_assets          # 29-Dec-2026: the appearance files every page loads
     app.include_router(_theme_assets())
 
     def local(request: Request) -> bool:
         """On this computer, under its own name (a web page elsewhere cannot point a browser here)."""
         return bool(request.client) and request.client.host in LOCAL and (request.url.hostname or "") in LOCAL | {"testserver"}
+
+    # 29-Dec-2026: the chat window opens one WebSocket to the chat service; only that address is added, and only while chat is on
+    csp_chat = f"; connect-src 'self' {h.chat.origin}" if h.chat.enabled and h.chat.origin else ""
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -270,7 +290,7 @@ def create(cfg: dict, root: Path, worker: bool = True, sso_config=None) -> FastA
         r = await call_next(request)
         r.headers.update({"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
                           "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-                                                     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+                                                     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'" + csp_chat,
                           "Cache-Control": "no-store" if request.url.path.startswith("/api") else "no-cache"})
         return r
 
@@ -472,7 +492,8 @@ def create(cfg: dict, root: Path, worker: bool = True, sso_config=None) -> FastA
     def att(request: Request, month: str):
         service.date({"m": month + "-01"}, "m", "the month")
         with h.turn, h.engine.connect() as c:
-            return send_json(request, as_json(service.month(h.caller(c, request), month)))
+            x = h.caller(c, request)
+            return send_json(request, as_json(snapshot._own(x, service.month(x, month))))
 
     @app.get("/api/ledger")
     def ledger(request: Request, id: str):  # noqa: A002

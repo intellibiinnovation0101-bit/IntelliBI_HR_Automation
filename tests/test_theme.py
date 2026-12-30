@@ -1,4 +1,4 @@
-"""29-Dec-2026: appearance (Classic / Soft / Vibrant / Dark / System). Classic Light must stay exactly as it was, so these
+"""29-Dec-2026: appearance (Classic / Sand / Ocean / Forest / Indigo / Rose / Graphite / Dark / System). Classic Light must stay exactly as it was, so these
 tests check the parts that make that true: one shared file, every colour name falling back to today's colour, nothing
 in the theme file applying unless a theme is chosen, and the routes that serve and save it (off without the IntelliBI sign-in)."""
 from __future__ import annotations
@@ -58,7 +58,7 @@ def test_the_theme_file_is_identical_in_every_application_and_the_identity_servi
 def test_classic_light_is_untouched_every_theme_rule_waits_for_a_chosen_theme():
     for sel in re.findall(r"(?m)^([^{]+)\{", T.css()):
         assert sel.startswith("html[data-theme=") or sel.startswith(".ibi-ap"), sel
-    assert T.THEMES == ("classic", "soft", "vibrant", "dark", "system")
+    assert T.THEMES == ("classic", "sand", "ocean", "forest", "indigo", "rose", "graphite", "dark", "system")
 
 
 def test_every_colour_name_falls_back_to_the_colour_it_replaced():
@@ -127,7 +127,7 @@ def test_theme_and_set_theme_ask_the_identity_service_and_remember_the_answer():
         return {"ok": True, "theme": "dark"} if body["op"] == "get" else {"ok": True, "theme": body["theme"]}
     cl = sso_client.SSOClient(sso_client.SSOConfig(), post=post)
     assert cl.theme("s1") == "dark" and cl.theme("s1") == "dark" and len(calls) == 1          # cached for 15 s
-    assert cl.set_theme("s1", "soft") is True and cl.theme("s1") == "soft" and len(calls) == 2
+    assert cl.set_theme("s1", "sand") is True and cl.theme("s1") == "sand" and len(calls) == 2
     assert calls[1][0] == "/api/theme" and calls[1][1]["op"] == "set" and calls[1][1]["sid"] == "s1"
     down = sso_client.SSOClient(sso_client.SSOConfig(), post=lambda p, b: None)
     assert down.theme("s2") == "" and down.set_theme("s2", "dark") is False                  # unreachable: Classic, never an error

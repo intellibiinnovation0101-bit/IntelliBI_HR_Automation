@@ -35,13 +35,13 @@ const tm = m => { if(m==null) return '—'; const h = Math.floor(m/60), mi = pad
 const tv = m => m==null ? '' : pad(Math.floor(m/60))+':'+pad(m%60);          // value of a time field
 
 /* ---------- data: one snapshot, already limited by the server to what this person may see ---------- */
-let D = null, TODAY = '', EMP = {}, ATT = {}, MONTH = {}, START = {};
+let D = null, TODAY = '', EMP = {}, ATT = {}, MONTH = {}, START = {}, DED = {};   // DED: the signed-in person's own deduction lines per month (29-Dec-2026)
 function load(d){
-  D = d; TODAY = d.today; EMP = {}; ATT = {}; MONTH = {};
+  D = d; TODAY = d.today; EMP = {}; ATT = {}; MONTH = {}; DED = {};
   d.emp.forEach(e => { e.in = false; EMP[e.id] = e; }); d.scope.forEach(i => { if(EMP[i]) EMP[i].in = true; });
   d.data.forEach(addMonth);
 }
-function addMonth(m){ MONTH[m.m] = m.short; m.att.forEach(r => { ATT[r.e+r.d] = r; }); }
+function addMonth(m){ MONTH[m.m] = m.short; DED[m.m] = m.ded || null; m.att.forEach(r => { ATT[r.e+r.d] = r; }); }
 let wanted = '';
 function haveMonth(ym){                                    // older months are fetched when they are opened
   if(MONTH[ym] || !D.months.includes(ym)) return true;
@@ -138,15 +138,21 @@ const hasR = (c, r) => c[0]===r || (c[2]||[]).some(t => t[0]===r);
 const menuAt = r => { for(const g of menu()) for(const c of g[3]) if(hasR(c, r)) return { g, c }; return null; };
 const inMenu = r => !!menuAt(r);
 
+/* 29-Dec-2026: one rule for every parent menu. A parent is open or closed because the person (or a navigation) said so:
+   S.open[key] is true or false, and only a group nobody has touched yet follows the page (open when it holds the
+   current page). Before, the group of the current page was always drawn open, so a click on it could never close it,
+   and a click on another parent also opened its first page. Now a click only opens or closes; the page stays. */
+const navCur = () => REC(S.route) ? navOrigin() : S.route;
+const grpAct = g => g[3].some(c => hasR(c, navCur())) || (S.route==='emp-profile' && g[0]==='emp');
+const grpOpen = g => S.open[g[0]] != null ? !!S.open[g[0]] : grpAct(g);
+const navRail = () => S.collapsed || matchMedia('(max-width:860px)').matches;   // icons only: the submenus are not on screen
 function buildNav(){
   const n = $('#nav'); n.classList.toggle('collapsed', S.collapsed);
   let h = `<div class="nav-in"><button class="navi tog" data-act="navToggle" title="Collapse or expand the menu">${ic('tog')}<span class="lbl">Collapse Menu</span></button>`;
   {
     const open = taskList().filter(t => !t.done).length;
-    h += '<ul>' + menu().map(g => { const kids = g[3];
-      const cur = REC(S.route) ? navOrigin() : S.route;
-      const act = kids.some(c => hasR(c, cur)) || (S.route==='emp-profile' && g[0]==='emp');
-      return `<li class="grp ${S.open[g[0]]||act?'open':''}"><button class="navi ${act?'active':''}" data-act="grp" data-arg="${J(g[0])}" title="${esc(g[1])}">${ic(g[2])}<span class="lbl">${g[1]}</span>${g[0]==='tasks'&&open?`<span class="nb">${open}</span>`:''}${ic('chev','chev')}</button>
+    h += '<ul>' + menu().map(g => { const kids = g[3], cur = navCur(), act = grpAct(g), open = grpOpen(g);
+      return `<li class="grp ${open?'open':''}"><button class="navi ${act?'active':''}" data-act="grp" data-arg="${J(g[0])}" aria-expanded="${open}" title="${esc(g[1])}">${ic(g[2])}<span class="lbl">${g[1]}</span>${g[0]==='tasks'&&open?`<span class="nb">${open}</span>`:''}${ic('chev','chev')}</button>
         <ul class="sub">${kids.map(c => `<li><a class="sn ${hasR(c, cur)?'active':''}" data-go="${c[0]}">${c[1]}</a></li>`).join('')}</ul></li>`; }).join('') + '</ul>';
   }
   n.innerHTML = h + '</div>';
@@ -179,7 +185,7 @@ function go(r, p={}, o={}){
   const push = !!S.route && !o.replace && !same;
   if(push){ navKeep(); if(REC(r) && !REC(S.route)){ S.from = S.route; S.fromI = S.i; } S.i++; }
   if(!REC(r)){ S.from = ''; S.fromI = -1; }
-  S.route = r; S.p = p; const ri = menuAt(r); if(ri) S.open[ri.g[0]] = 1;
+  S.route = r; S.p = p; const ri = menuAt(r); if(ri && !same) S.open[ri.g[0]] = true;
   render(); $('#main').scrollTop = 0;
   try { history[push ? 'pushState' : 'replaceState'](navState(), '', '#'+hashOf(r, p)); } catch(e){ if(location.hash.slice(1) !== r) location.hash = r; }
   navLast();
@@ -197,7 +203,7 @@ addEventListener('popstate', ev => { const st = ev.state;
   if(NAV_SILENT > 0){ NAV_SILENT--; return; }
   if(!D || !st || !st.hr || !V[st.r]) return;
   if($('#ov').classList.contains('on') && st.i !== S.i){ NAV_SILENT++; history.go(S.i - st.i); ovClose(); return; }   // Back closes the open window first
-  S.route = st.r; S.p = st.p||{}; S.i = st.i||0; S.from = st.from||''; S.fromI = st.fromI ?? -1; const ri = menuAt(S.route); if(ri) S.open[ri.g[0]] = 1;
+  const was = S.route; S.route = st.r; S.p = st.p||{}; S.i = st.i||0; S.from = st.from||''; S.fromI = st.fromI ?? -1; const ri = menuAt(S.route); if(ri && was !== S.route) S.open[ri.g[0]] = true;
   render(); $('#main').scrollTop = st.s||0; navLast(); });
 { let t = 0; $('#main').addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(navKeep, 250); }, { passive:true }); }
 function render(){
@@ -317,8 +323,11 @@ const A = {
   closeOv(){ ovClose(); }, ovStay(){ const g = $('#ovg'); if(g) g.remove(); OVTHEN = null; }, ovDiscard(){ const t = OVTHEN; OVTHEN = null; closeOv(); if(t) t(); },
   back(){ if(S.i > 0) history.back(); }, crumbBack(){ if(S.fromI >= 0 && S.fromI < S.i) history.go(S.fromI - S.i); },
   reload(){ render(); }, navToggle(){ S.collapsed = !S.collapsed; buildNav(); },
-  grp(k){ const g = menu().find(g => g[0]===k); if(!g) return; const first = g[3][0]; if(S.collapsed){ S.collapsed = false; }
-    const act = g[3].some(c => hasR(c, S.route)); if(S.open[k] && !act) { delete S.open[k]; buildNav(); return; } S.open[k] = 1; if(!act && first) go(first[0]); else buildNav(); },
+  grp(k){ const g = menu().find(g => g[0]===k); if(!g) return;
+    if(navRail()){                                           // icons only: a click shows the group (the wide menu opens; on a phone its first page, as before)
+      if(S.collapsed){ S.collapsed = false; S.open[k] = true; buildNav(); } else if(!grpAct(g)) go(g[3][0][0]);
+    } else { S.open[k] = !grpOpen(g); buildNav(); }          // open or close; the page on screen stays as it is
+    const b = [...document.querySelectorAll('#nav [data-act="grp"]')].find(b => b.dataset.arg===JSON.stringify(k)); if(b) b.focus({ preventScroll:true }); },
   tblSort([id,k]){ const t = T[id]; t.s = t.s && t.s.k===k ? (t.s.d>0 ? {k,d:-1} : null) : {k,d:1}; $('#t-'+id).innerHTML = tblHtml(id); },
   tblClear([id,k]){ delete T[id].f[k]; if(S.p.f) delete S.p.f[k]; $('#t-'+id).innerHTML = tblHtml(id); },
   export(id){                                              // what the table shows now, as CSV for Excel

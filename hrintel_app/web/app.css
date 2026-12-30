@@ -330,7 +330,9 @@ tr.dim{opacity:.55}
 :root{--si-line:#e3ebf7;--si-field:#cddcf0;--si-panel:#f7faff;--si-mut:#4b5f80;--si-lb:#b4d0ff}
 .topbar{border-bottom:0!important;position:relative;z-index:12}
 .topbar::after{content:"";position:absolute;left:0;right:0;bottom:-3px;height:3px;background:linear-gradient(90deg,var(--kb-07234a,#07234a) 0%,var(--blue,#035fff) 45%,var(--kb-4a91e3,#4a91e3) 75%,var(--kb-0085a6,#0085a6) 100%)}
-.sidenav{background:linear-gradient(180deg,var(--card,#fff),var(--kb-f8fbff,#f8fbff))}
+/* left menu blends into the page (same surface as the content area) */
+.sidenav,.sidenav .nav-in{background:transparent!important;border-right:0!important;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.sidenav .navi:hover:not(.active){background:var(--card,#fff)}
 .sn.active{background:linear-gradient(90deg,var(--kb-e8f0ff,#e8f0ff),var(--kb-f3f7ff,#f3f7ff))}.navi.active{background:none}
 .sidenav .nb{position:static!important;margin-left:auto;border:0!important;background:var(--pink)!important;height:16px;min-width:16px;line-height:16px!important}
 /* title band */
